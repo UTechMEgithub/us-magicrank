@@ -67,15 +67,35 @@ When a company has several listed share classes (GOOG/GOOGL, BRK-A/BRK-B), it ap
 the class with the highest dollar volume.
 
 ### 3.2 Trailing-twelve-month (TTM) figures from XBRL
-Filers report 3-month and year-to-date (YTD) values in 10-Qs. Cash-flow items
+Filers report quarter and year-to-date (YTD) values in 10-Qs. Cash-flow items
 such as D&A are often YTD only. 10-Ks report only the full year. For each
 concept the pipeline:
 1. Collects all duration facts and keeps the latest-filed value per (start, end).
 2. Merges fallback concepts in priority order, so a company that switched tags (for example `SalesRevenueNet` → `RevenueFromContractWithCustomer…`) keeps a continuous history.
-3. Derives discrete quarters: direct 3-month facts first, then *(N+3)-month YTD − N-month YTD* with the same fiscal-year start (this gives Q2, Q3 and Q4). The last resort is *FY − (Q1+Q2+Q3)*.
-4. Takes the latest **8 consecutive** quarters. TTM is the newest 4; the prior-year TTM is the 4 before them.
+3. Derives single quarters: direct quarter facts first, then *longer YTD − shorter YTD* of the same fiscal year when they end one quarter apart. The last resort is *FY − (Q1+Q2+Q3)*. Lengths are measured in days (a quarter is 80–125 days), so 52/53-week years with 12- and 16-week quarters (Costco) work.
+4. TTM ending at the latest reported date uses the first method that works:
+   * the sum of four consecutive quarters;
+   * **latest fiscal year + current YTD − prior-year YTD**, which still works when a 10-Q is missing from the SEC data set (seen for Cardinal Health, United Rentals and Con Edison).
+5. The prior-year TTM (for growth) is computed the same way for the date one year earlier.
 
-A company whose latest quarter ended more than 200 days ago is excluded as stale.
+A company whose latest reported period ended more than **280 days** ago is excluded as stale. That is long enough to tolerate two 10-Qs missing from the SEC data set, which happens for several utilities and REITs that file combined parent/subsidiary reports. The site flags any stock whose data is more than 200 days old.
+
+#### Operating income when it isn't tagged
+Many large non-financial companies (Eli Lilly, Merck, Pfizer, IBM, GE, Chevron, Nucor, Nike and others) don't report an `OperatingIncomeLoss` line. For them EBIT is derived, in order of preference:
+1. pre-tax income + interest expense (or − net interest income);
+2. pre-tax income, when no interest line is tagged;
+3. revenue − total costs and expenses.
+
+Each stock's `op_source` field records which one was used. Companies in Nasdaq's **Finance** sector never get a derived EBIT: for banks, brokers and insurers interest is an operating cost and EBIT is meaningless. They are ranked only if they report an operating-income line themselves.
+
+Equity also accepts partners' capital and members' equity (MLPs and LLCs). Revenue also accepts utility, mining, oil and gas, healthcare and lease revenue tags.
+
+#### Who is out of scope
+Running `tools/diagnose.py` on the first run showed these remaining skips. All of them are intentionally out of scope:
+* foreign private issuers filing IFRS, or annual-only 20-F/40-F reports;
+* banks, brokers, insurers, mortgage REITs and business-development companies;
+* pre-revenue biotech, closed-end funds and ETFs (no XBRL financial statements);
+* new listings and spin-offs with less than a year of history.
 
 ### 3.3 Metric definitions (India → US mapping)
 
@@ -140,9 +160,11 @@ flowchart LR
 | `rank.py` | CLI and orchestration: screen, size filter, scoring, sold tracking, output with a safety guard. `--metrics-file` re-ranks from cached metrics without any network calls. |
 | `index.html` | Static UI with no build step (jQuery 3.7, DataTables 1.13, Bootstrap 4 from CDNs). Loads `magicrank.json` by relative path, so it works as a user site (`<user>.github.io`) or a project site (`<user>.github.io/<repo>`). |
 | `rebalance.py` | Local rebalancing plan from a broker CSV. Standard library only. |
-| `tests/` | Offline unit tests with synthetic SEC facts. They cover quarter derivation, TTM, metrics, screen, ranking, sold tracking and the CLI. |
+| `tests/` | Offline unit tests with synthetic SEC facts. They cover quarter derivation (incl. 52/53-week years and missing 10-Qs), TTM, the EBIT fallback, metrics, screen, ranking, sold tracking and the CLI. |
+| `tools/diagnose.py` | Explains skipped companies: groups skip reasons, lists the largest affected companies with the US-GAAP labels they use instead, and optionally dumps raw revenue facts per ticker. |
 | `.github/workflows/magicrank.yml` | Nightly job: test → rank → commit only if the file changed. |
 | `.github/workflows/tests.yml` | Runs the tests on every push and PR. |
+| `.github/workflows/diagnose.yml` | Manual: runs the ranking without publishing, then `tools/diagnose.py`. Optional input `dump` = comma-separated tickers. Output is in the job log. |
 | `.nojekyll` | Serves files as-is (no Jekyll build step). |
 
 ### 4.2 `magicrank.json` schema
@@ -158,7 +180,7 @@ flowchart LR
   "data": [{
     "rank": 1, "score": 123.4,
     "ticker": "XYZ", "name": "...", "cik": 123, "sector": "...", "industry": "...",
-    "price": 12.34, "period_end": "2026-09-30",
+    "price": 12.34, "period_end": "2026-09-30", "op_source": "OperatingIncomeLoss",
     "mcap": 0, "ev": 0, "sales": 0, "op_profit": 0, "net_profit": 0, "ebitda": 0, "equity": 0,
     "roe": 0, "roa": 0, "roce": 0, "roic": 0,
     "sales_growth": 0, "profit_growth": 0, "op_profit_growth": 0,
@@ -185,7 +207,7 @@ ranking changes.
 |---|---|
 | Nasdaq or SEC unreachable or changed | The job fails before writing. The site keeps yesterday's file. |
 | Too few qualifying stocks | Aborts without writing (`--min-count`). |
-| One malformed filing | That company is skipped. The reason is written to `.cache/skipped.json`. |
+| One malformed filing | That company is skipped. The reason is written to `.cache/skipped.json`, which is uploaded as the run's **diagnostics** file. Run the **Diagnose** workflow for a full explanation. |
 | No change in the ranking | Nothing is committed and the Pages deploy is skipped. |
 
 ### 4.6 Security
@@ -193,6 +215,7 @@ ranking changes.
 * The workflow token has `contents: write` only, to push `magicrank.json`.
 
 ### 4.7 Known limitations and ideas
-* XBRL tagging varies between companies. Some legitimate companies are skipped because of missing or unusual tags (see `skipped.json`).
+* XBRL tagging varies between companies. A derived EBIT (section 3.2) is close to, but not identical with, a reported operating income.
+* The SEC bulk data set occasionally lacks individual 10-Qs, so some companies' figures lag by a quarter or two. They are flagged on the site.
 * The Nasdaq endpoint is public but undocumented. If it starts blocking runners, alternatives are a paid API (Financial Modeling Prep, Polygon, Tiingo) or SEC shares × end-of-day prices from another feed. Only `download_nasdaq_universe()` would change.
 * Ideas: multi-year quality/growth metrics (as `old_rank.py` used), sector-neutral ranking, a back-test of the Buy basket against the S&P 500, a CSV download button.
