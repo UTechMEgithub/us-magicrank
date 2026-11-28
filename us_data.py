@@ -136,7 +136,8 @@ def parse_money(text):
 
 _NAME_SUFFIXES = re.compile(
     r'\s+(-\s+)?((Class|Series) [A-Z0-9]+\s+)?(Common|Ordinary|Capital)\s+'
-    r'(Stock|Shares)\b.*$|\s+(American Depositary|ADS|ADR)\b.*$',
+    r'(Stock|Shares)\b.*$|\s+(American Depositary|ADS|ADR)\b.*$'
+    r'|\s+Class [A-Z]\b.*(Shares|Stock)\b.*$',
     re.IGNORECASE)
 
 

@@ -314,7 +314,9 @@ class TestMetrics(unittest.TestCase):
                 ('Micron Technology, Inc. Common Stock', 'Micron Technology, Inc.'),
                 ('Alphabet Inc. Class A Common Stock', 'Alphabet Inc.'),
                 ('Kennametal Inc. Capital Stock', 'Kennametal Inc.'),
-                ('Dorian LPG Ltd.', 'Dorian LPG Ltd.')]:
+                ('Dorian LPG Ltd.', 'Dorian LPG Ltd.'),
+                ('Brookfield Asset Management Inc Class A Limited Voting Shares',
+                 'Brookfield Asset Management Inc')]:
             self.assertEqual(us_data.clean_name(raw), want)
 
     def test_universe_dedup_and_parse(self):
