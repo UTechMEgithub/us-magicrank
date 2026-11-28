@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Explain why companies were skipped, using the cache left by rank.py.
+
+Prints, per skip reason, the largest affected companies and the US-GAAP
+labels they report instead, so missing concept mappings can be spotted.
+
+    python rank.py && python tools/diagnose.py
+"""
+
+import collections
+import datetime as dt
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+import us_data   # noqa: E402
+
+CACHE = sys.argv[1] if len(sys.argv) > 1 else '.cache'
+GROUPS = {
+    'revenue': re.compile(r'Revenue|Sales', re.I),
+    'operating_income': re.compile(r'OperatingIncome|OperatingExpenses|CostsAndExpenses', re.I),
+    'net_income': re.compile(r'NetIncome|ProfitLoss', re.I),
+    'equity': re.compile(r'StockholdersEquity|PartnersCapital|MembersEquity', re.I),
+}
+
+
+def recent_concepts(facts, since):
+    found = collections.defaultdict(list)
+    for taxonomy, concepts in (facts or {}).get('facts', {}).items():
+        for name, body in concepts.items():
+            for unit, items in body.get('units', {}).items():
+                ends = [f['end'] for f in items]
+                if ends and max(ends) >= since:
+                    for group, pattern in GROUPS.items():
+                        if taxonomy == 'us-gaap' and pattern.search(name):
+                            found[group].append(name)
+    return found
+
+
+def durations(facts, concept):
+    out = collections.Counter()
+    for f in us_data._facts(facts, concept):
+        if 'start' in f and f['end'] >= '2025':
+            days = (us_data._date(f['end']) - us_data._date(f['start'])).days + 1
+            out[days] += 1
+    return dict(out.most_common(8))
+
+
+def main():
+    skipped = json.load(open(os.path.join(CACHE, 'skipped.json')))
+    universe = {u['ticker']: u for u in
+                json.load(open(os.path.join(CACHE, 'universe.json')))}
+    source = us_data.BulkFacts(os.path.join(CACHE, 'companyfacts.zip'))
+    since = (dt.date.today() - dt.timedelta(days=400)).isoformat()
+
+    by_reason = collections.defaultdict(list)
+    for ticker, reason in skipped.items():
+        key = re.sub(r'\(.*\)', '', reason)
+        key = 'error' if key.startswith('error') else key.strip()
+        by_reason[key].append(ticker)
+
+    print('== SKIP REASONS')
+    for reason, tickers in sorted(by_reason.items(), key=lambda x: -len(x[1])):
+        mcap = sum(universe.get(t, {}).get('nasdaq_mcap', 0) for t in tickers)
+        print('{:5d}  ${:>9,.0f}M  {}'.format(len(tickers), mcap, reason))
+
+    for reason, tickers in by_reason.items():
+        tickers.sort(key=lambda t: -universe.get(t, {}).get('nasdaq_mcap', 0))
+        concept_freq = collections.defaultdict(collections.Counter)
+        taxonomies = collections.Counter()
+        sectors = collections.Counter()
+        print('\n== {} ({})'.format(reason, len(tickers)))
+        for i, t in enumerate(tickers):
+            u = universe.get(t, {})
+            facts = source.get(u['cik']) if u else None
+            sectors[u.get('sector') or '?'] += 1
+            taxonomies.update((facts or {}).get('facts', {}).keys() or ['none'])
+            found = recent_concepts(facts, since)
+            for group, names in found.items():
+                concept_freq[group].update(set(names))
+            if i < 40:
+                rev = [c for c in us_data.CONCEPTS['revenue']
+                       if us_data._facts(facts or {}, c)]
+                print('{:6} ${:>8,.0f}M {:24.24} | {} | rev:{} dur:{} | {}'.format(
+                    t, u.get('nasdaq_mcap', 0), u.get('name', ''),
+                    u.get('sector', ''), rev[:1],
+                    durations(facts or {}, rev[0]) if rev else {},
+                    skipped[t][:80]))
+                for group in ('revenue', 'operating_income', 'net_income'):
+                    print('         {}: {}'.format(
+                        group, sorted(set(found.get(group, [])))[:8]))
+        print('-- sectors:', sectors.most_common(10))
+        print('-- taxonomies:', taxonomies.most_common())
+        for group, counter in concept_freq.items():
+            print('-- {} concepts:'.format(group), counter.most_common(15))
+
+
+if __name__ == '__main__':
+    main()

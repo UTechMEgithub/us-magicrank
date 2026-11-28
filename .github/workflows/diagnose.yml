@@ -1,0 +1,23 @@
+name: Diagnose
+
+# Manual: runs the ranking without publishing and prints why companies were
+# skipped (see tools/diagnose.py). Nothing is committed.
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Rank (not published)
+        env:
+          SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
+        run: python rank.py --output /tmp/magicrank.json --min-count 0
+      - name: Diagnose
+        run: python tools/diagnose.py

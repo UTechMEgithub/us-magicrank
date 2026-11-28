@@ -120,6 +120,9 @@ def collect_metrics(args):
     rows = us_data.download_nasdaq_universe()
     tickers = us_data.download_sec_tickers(ua)
     universe = us_data.build_universe(rows, tickers, args.universe_min_mcap)
+    os.makedirs(args.cache, exist_ok=True)
+    with open(os.path.join(args.cache, 'universe.json'), 'w') as fd:
+        json.dump(universe, fd)
 
     if args.facts == 'bulk':
         path = us_data.download_bulk_facts(
