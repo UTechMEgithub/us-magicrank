@@ -66,7 +66,6 @@ CONCEPTS = {
     'pretax_income': [
         'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest',
         'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments',
-        'IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic',
     ],
     'interest_expense': [
         'InterestExpense',
@@ -439,6 +438,21 @@ def ttm(periods):
     return None, None, None
 
 
+def ttm_pair(periods, end):
+    """(ttm, prior-year ttm) for the twelve months ending at `end`, so that
+    every figure of a company covers exactly the same period."""
+    if not periods or end is None:
+        return None, None
+    quarters = discrete_quarters(periods)
+    current = ttm_at(periods, quarters, end)
+    if current is None:
+        return None, None
+    prior_end = next((e for (_, e) in sorted(periods, key=lambda k: k[1])
+                      if _near(e, end - dt.timedelta(days=365), 10)), None)
+    prior = ttm_at(periods, quarters, prior_end) if prior_end else None
+    return current, prior
+
+
 def combine(*period_maps, signs=None):
     """Signed sum of duration maps over the periods present in all of them."""
     signs = signs or [1] * len(period_maps)
@@ -484,35 +498,33 @@ def _describe(periods):
     return '{} consecutive quarters to {}'.format(len(series), series[0][0])
 
 
-def operating_income_proxy(companyfacts, dur):
-    """EBIT for companies that don't tag OperatingIncomeLoss.
-
-    1. pre-tax income + interest expense (classic EBIT)
-    2. revenue - total costs and expenses
-    Returns (ttm, prior_ttm, source) or (None, None, None).
+def operating_income_proxy(companyfacts, dur, end):
+    """EBIT for companies that don't tag OperatingIncomeLoss, for the twelve
+    months ending at `end`. Pre-tax income (or net income + income tax when
+    pre-tax isn't tagged) plus interest expense; else revenue - total costs
+    and expenses. Returns (ttm, prior_ttm, source) or (None, None, None).
     """
     pretax = dur('pretax_income')
-    if pretax:
-        interest = dur('interest_expense')
-        net = duration_periods(companyfacts, ['InterestIncomeExpenseNonoperatingNet'])
-        candidates = list()
-        if interest:
-            candidates.append(combine(pretax, interest))
-        if net:                         # net interest is income-positive
-            candidates.append(combine(pretax, net, signs=[1, -1]))
-        candidates = [(c, 'pre-tax income + interest') for c in candidates]
-        candidates.append((pretax, 'pre-tax income'))   # no interest tagged
-        results = [(ttm(c), label) for c, label in candidates]
+    if ttm_pair(pretax, end)[0] is None:
+        pretax = combine(dur('net_income'), dur('income_tax'))
+    if ttm_pair(pretax, end)[0] is not None:
+        net = duration_periods(companyfacts,
+                               ['InterestIncomeExpenseNonoperatingNet'])
+        candidates = [
+            (combine(pretax, dur('interest_expense')),
+             'pre-tax income + interest'),
+            (combine(pretax, net, signs=[1, -1]), 'pre-tax income + interest'),
+            (pretax, 'pre-tax income'),
+        ]
+        results = [(ttm_pair(c, end), label) for c, label in candidates]
         # prefer a result with a prior year (needed for growth)
-        for (_, cur, prev), label in sorted(
-                results, key=lambda r: r[0][2] is None):
+        for (cur, prev), label in sorted(results, key=lambda r: r[0][1] is None):
             if cur is not None:
                 return cur, prev, label
-    revenue, costs = dur('revenue'), dur('costs_and_expenses')
-    if costs:
-        _, cur, prev = ttm(combine(revenue, costs, signs=[1, -1]))
-        if cur is not None:
-            return cur, prev, 'revenue - costs and expenses'
+    cur, prev = ttm_pair(combine(dur('revenue'), dur('costs_and_expenses'),
+                                 signs=[1, -1]), end)
+    if cur is not None:
+        return cur, prev, 'revenue - costs and expenses'
     return None, None, None
 
 
@@ -548,17 +560,18 @@ def compute_metrics(company, companyfacts, as_of,
         return None, 'stale financials ({})'.format(q_end)
 
     op_source = 'OperatingIncomeLoss'
-    _, op, op_prev = ttm(dur('operating_income'))
+    op, op_prev = ttm_pair(dur('operating_income'), q_end)
     if op is None and company.get('sector') not in NO_EBIT_PROXY_SECTORS:
-        op, op_prev, op_source = operating_income_proxy(companyfacts, dur)
-    _, ni, ni_prev = ttm(dur('net_income'))
+        op, op_prev, op_source = operating_income_proxy(companyfacts, dur,
+                                                        q_end)
+    ni, ni_prev = ttm_pair(dur('net_income'), q_end)
     if op is None or ni is None:
         return None, 'no {} history'.format(
             'operating income' if op is None else 'net income')
 
-    _, dep, _ = ttm(dur('depreciation'))
-    _, tax, _ = ttm(dur('income_tax'))
-    _, pretax, _ = ttm(dur('pretax_income'))
+    dep, _ = ttm_pair(dur('depreciation'), q_end)
+    tax, _ = ttm_pair(dur('income_tax'), q_end)
+    pretax, _ = ttm_pair(dur('pretax_income'), q_end)
 
     year_ago = q_end - dt.timedelta(days=365)
     assets_v, equity_v = inst('assets'), inst('equity')

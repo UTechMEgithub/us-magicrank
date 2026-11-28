@@ -188,6 +188,32 @@ class TestFallbacks(unittest.TestCase):
         self.assertAlmostEqual(m['op_profit'], 880)      # 800 + 80
         self.assertEqual(m['op_source'], 'pre-tax income + interest')
 
+    def test_ebit_proxy_ignores_stale_interest(self):
+        # Like Eli Lilly: interest tag stops a year early -> must not mix
+        # an old fiscal year into the current EBIT
+        facts = steady_company(growth=0.0)
+        g = facts['facts']['us-gaap']
+        g.pop('OperatingIncomeLoss')
+        pretax = g['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest']['units']['USD']
+        g['InterestExpense'] = {'units': {'USD': [
+            dict(f, val=1.0) for f in pretax if f['end'] < '2026']}}
+        m, reason = us_data.compute_metrics(TestMetrics.company, facts,
+                                            D(2026, 11, 28))
+        self.assertIsNone(reason)
+        self.assertAlmostEqual(m['op_profit'], 800)
+        self.assertEqual(m['op_source'], 'pre-tax income')
+
+    def test_ebit_from_net_income_plus_tax(self):
+        # Like Phillips 66: no pre-tax tag at all
+        facts = steady_company(growth=0.0)
+        g = facts['facts']['us-gaap']
+        g.pop('OperatingIncomeLoss')
+        g.pop('IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest')
+        m, reason = us_data.compute_metrics(TestMetrics.company, facts,
+                                            D(2026, 11, 28))
+        self.assertIsNone(reason)
+        self.assertAlmostEqual(m['op_profit'], 600 + 160)   # NI + tax
+
     def test_no_ebit_proxy_for_financials(self):
         facts = steady_company(growth=0.0)
         facts['facts']['us-gaap'].pop('OperatingIncomeLoss')

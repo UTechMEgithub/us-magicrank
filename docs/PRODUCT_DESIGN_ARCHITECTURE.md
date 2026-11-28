@@ -77,13 +77,14 @@ concept the pipeline:
    * the sum of four consecutive quarters;
    * **latest fiscal year + current YTD − prior-year YTD**, which still works when a 10-Q is missing from the SEC data set (seen for Cardinal Health, United Rentals and Con Edison).
 5. The prior-year TTM (for growth) is computed the same way for the date one year earlier.
+6. Every other figure (operating income, net income, D&A, tax) is computed for **exactly the same twelve months** as revenue. A figure whose tag stops earlier counts as missing; it is never mixed in from an older period.
 
 A company whose latest reported period ended more than **280 days** ago is excluded as stale. That is long enough to tolerate two 10-Qs missing from the SEC data set, which happens for several utilities and REITs that file combined parent/subsidiary reports. The site flags any stock whose data is more than 200 days old.
 
 #### Operating income when it isn't tagged
 Many large non-financial companies (Eli Lilly, Merck, Pfizer, IBM, GE, Chevron, Nucor, Nike and others) don't report an `OperatingIncomeLoss` line. For them EBIT is derived, in order of preference:
-1. pre-tax income + interest expense (or − net interest income);
-2. pre-tax income, when no interest line is tagged;
+1. pre-tax income + interest expense (or − net interest income). When pre-tax income isn't tagged, net income + income tax stands in for it.
+2. the same without interest, when no current interest line is tagged;
 3. revenue − total costs and expenses.
 
 Each stock's `op_source` field records which one was used. Companies in Nasdaq's **Finance** sector never get a derived EBIT: for banks, brokers and insurers interest is an operating cost and EBIT is meaningless. They are ranked only if they report an operating-income line themselves.
