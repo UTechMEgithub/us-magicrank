@@ -74,6 +74,37 @@ def dump(tickers, universe, source):
                              us_data.quarter_series(periods, 8)])
 
 
+def check(tickers, skipped):
+    """Why specific tickers are not in the ranking: skip reason or the
+    screen conditions they fail."""
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+    import rank
+    metrics = {m['ticker']: m for m in
+               json.load(open(os.path.join(CACHE, 'metrics.json')))}
+    for t in tickers:
+        if t in skipped:
+            print('== CHECK {:6} skipped: {}'.format(t, skipped[t]))
+            continue
+        m = metrics.get(t)
+        if m is None:
+            print('== CHECK {:6} not in universe'.format(t))
+            continue
+        failed = [k for k in rank.POSITIVE if m.get(k) is None or m[k] <= 0]
+        if not m['sales'] > m['op_profit'] > m['net_profit']:
+            failed.append('sales > op_profit > net_profit')
+        print('== CHECK {:6} {} | fails: {} | op {:.0f} ni {:.0f} sales {:.0f} '
+              'sg {} pg {} opg {} roe {} ({}, {})'.format(
+                  t, 'PASSES' if not failed else '', failed or '-',
+                  m['op_profit'], m['net_profit'], m['sales'],
+                  _r(m['sales_growth']), _r(m['profit_growth']),
+                  _r(m['op_profit_growth']), _r(m['roe']),
+                  m['op_source'], m['period_end']))
+
+
+def _r(v):
+    return None if v is None else round(v, 1)
+
+
 def main():
     skipped = json.load(open(os.path.join(CACHE, 'skipped.json')))
     universe = {u['ticker']: u for u in
@@ -81,6 +112,7 @@ def main():
     source = us_data.BulkFacts(os.path.join(CACHE, 'companyfacts.zip'))
     if os.environ.get('DUMP'):
         dump(os.environ['DUMP'].split(','), universe, source)
+        check(os.environ['DUMP'].split(','), skipped)
     since = (dt.date.today() - dt.timedelta(days=400)).isoformat()
 
     printed = collections.Counter()
