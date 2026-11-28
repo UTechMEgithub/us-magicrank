@@ -1,0 +1,275 @@
+"""Offline tests: synthetic SEC company facts, no network needed.
+
+Run:  python -m unittest discover -s tests -v
+"""
+
+import datetime as dt
+import json
+import os
+import random
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+import rank        # noqa: E402
+import us_data     # noqa: E402
+
+D = dt.date
+
+
+def q_bounds(year, q):
+    start = D(year, 3 * q - 2, 1)
+    end = (D(year, 3 * q, 28) + dt.timedelta(days=4)).replace(day=1) \
+        - dt.timedelta(days=1)
+    return start, end
+
+
+def fact(start, end, val, filed='2026-01-01', form='10-Q', accn='a'):
+    f = dict(end=end.isoformat(), val=val, filed=filed, form=form, accn=accn)
+    if start:
+        f['start'] = start.isoformat()
+    return f
+
+
+def make_company_facts(quarterly, ytd_only=(), instants=None, shares=None,
+                       years=(2024, 2025, 2026), last_q=(2026, 3)):
+    """Build SEC-style companyfacts the way filers actually report them.
+
+    quarterly: {concept: function(year, q) -> value}
+    10-Qs report Q1..Q3 3-month values plus 6/9-month YTD; the 10-K reports
+    only the 12-month total (so Q4 must be derived). Concepts in `ytd_only`
+    (cash-flow items) are reported only as YTD.
+    """
+    usgaap = dict()
+    for concept, fn in quarterly.items():
+        facts = list()
+        for y in years:
+            for q in range(1, 5):
+                if (y, q) > last_q:
+                    break
+                s, e = q_bounds(y, q)
+                fy_start = D(y, 1, 1)
+                ytd = sum(fn(y, k) for k in range(1, q + 1))
+                if q < 4:
+                    if concept not in ytd_only or q == 1:
+                        facts.append(fact(s, e, fn(y, q)))
+                    if q > 1:
+                        facts.append(fact(fy_start, e, ytd))
+                else:
+                    facts.append(fact(fy_start, e, ytd, form='10-K'))
+        usgaap[concept] = {'units': {'USD': facts}}
+    for concept, fn in (instants or {}).items():
+        facts = [fact(None, q_bounds(y, q)[1], fn(y, q))
+                 for y in years for q in range(1, 5) if (y, q) <= last_q]
+        usgaap[concept] = {'units': {'USD': facts}}
+    result = {'facts': {'us-gaap': usgaap}}
+    if shares:
+        result['facts']['dei'] = {'EntityCommonStockSharesOutstanding': {
+            'units': {'shares': [fact(None, D(2026, 10, 20), s, accn='x')
+                                 for s in shares]}}}
+    return result
+
+
+def steady_company(scale=1.0, growth=0.02, margin=0.2):
+    """Quarterly revenue growing `growth` per quarter."""
+    def rev(y, q):
+        n = (y - 2024) * 4 + q
+        return scale * 1e9 * (1 + growth) ** n
+    return make_company_facts(
+        quarterly={
+            'Revenues': rev,
+            'OperatingIncomeLoss': lambda y, q: rev(y, q) * margin,
+            'NetIncomeLoss': lambda y, q: rev(y, q) * margin * 0.75,
+            'DepreciationDepletionAndAmortization': lambda y, q: 5e7 * scale,
+            'IncomeTaxExpenseBenefit': lambda y, q: rev(y, q) * margin * 0.2,
+            'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest':
+                lambda y, q: rev(y, q) * margin,
+        },
+        ytd_only={'DepreciationDepletionAndAmortization'},
+        instants={
+            'Assets': lambda y, q: 1e10 * scale,
+            'LiabilitiesCurrent': lambda y, q: 2e9 * scale,
+            'StockholdersEquity': lambda y, q: 5e9 * scale,
+            'LongTermDebt': lambda y, q: 1e9 * scale,
+            'CashAndCashEquivalentsAtCarryingValue': lambda y, q: 5e8 * scale,
+        },
+        shares=[6e8 * scale, 4e8 * scale])   # two share classes
+
+
+class TestQuarters(unittest.TestCase):
+
+    def test_q4_derived_from_annual(self):
+        facts = steady_company(growth=0.0)
+        periods = us_data.duration_periods(facts, ['Revenues'])
+        quarters = us_data.discrete_quarters(periods)
+        self.assertAlmostEqual(quarters[D(2025, 12, 31)][1], 1e9, places=0)
+        self.assertEqual(quarters[D(2025, 12, 31)][0], D(2025, 10, 1))
+
+    def test_ytd_only_concept(self):
+        facts = steady_company()
+        periods = us_data.duration_periods(
+            facts, ['DepreciationDepletionAndAmortization'])
+        end, cur, prev = us_data.ttm(periods)
+        self.assertEqual(end, D(2026, 9, 30))
+        self.assertAlmostEqual(cur, 2e8, places=0)
+        self.assertAlmostEqual(prev, 2e8, places=0)
+
+    def test_ttm_and_growth(self):
+        facts = steady_company(growth=0.0)
+        end, cur, prev = us_data.ttm(
+            us_data.duration_periods(facts, ['Revenues']))
+        self.assertAlmostEqual(cur, 4e9, places=0)
+        self.assertAlmostEqual(us_data.growth(cur, prev), 0.0, places=6)
+
+    def test_gap_stops_series(self):
+        periods = {(D(2026, 7, 1), D(2026, 9, 30)): 1.0,
+                   (D(2026, 1, 1), D(2026, 3, 31)): 1.0}
+        self.assertEqual(len(us_data.quarter_series(periods)), 1)
+
+    def test_concept_switch_is_merged(self):
+        facts = steady_company(growth=0.0)
+        g = facts['facts']['us-gaap']
+        old = [f for f in g['Revenues']['units']['USD'] if f['end'] < '2025']
+        new = [f for f in g['Revenues']['units']['USD'] if f['end'] >= '2025']
+        g['SalesRevenueNet'] = {'units': {'USD': old}}
+        g['Revenues'] = {'units': {'USD': new}}
+        periods = us_data.duration_periods(facts, us_data.CONCEPTS['revenue'])
+        self.assertEqual(len(us_data.quarter_series(periods)), 8)
+
+
+class TestMetrics(unittest.TestCase):
+    company = dict(ticker='TEST', name='Test Corp', cik=1, sector='Tech',
+                   industry='Software', price=50.0, nasdaq_mcap=1.0)
+
+    def test_compute_metrics(self):
+        m, reason = us_data.compute_metrics(
+            self.company, steady_company(growth=0.0), D(2026, 11, 28))
+        self.assertIsNone(reason)
+        self.assertAlmostEqual(m['sales'], 4000)
+        self.assertAlmostEqual(m['op_profit'], 800)
+        self.assertAlmostEqual(m['net_profit'], 600)
+        self.assertAlmostEqual(m['mcap'], 50000)        # 50 * 1e9 shares
+        self.assertAlmostEqual(m['roe'], 12.0)          # 600 / 5000
+        self.assertAlmostEqual(m['roa'], 6.0)           # 600 / 10000
+        self.assertAlmostEqual(m['roce'], 10.0)         # 800 / 8000
+        self.assertAlmostEqual(m['roic'], 800 * 0.8 / 5500 * 100)
+        self.assertAlmostEqual(m['pe'], 50000 / 600)
+        self.assertAlmostEqual(m['pb'], 10.0)
+        self.assertAlmostEqual(m['ev_ebitda'], 50500 / 1000)
+        self.assertAlmostEqual(m['earnings_yield'], 800 / 50500 * 100)
+
+    def test_stale_filings_rejected(self):
+        m, reason = us_data.compute_metrics(
+            self.company, steady_company(), D(2027, 12, 1))
+        self.assertIsNone(m)
+        self.assertIn('stale', reason)
+
+    def test_universe_dedup_and_parse(self):
+        rows = [dict(symbol='BRK/A', lastsale='$700,000.00', marketCap='1e12',
+                     volume='100', name='Berkshire A'),
+                dict(symbol='BRK/B', lastsale='$470.10',
+                     marketCap='1,000,000,000,000', volume='4,000,000',
+                     name='Berkshire B'),
+                dict(symbol='TINY', lastsale='$1.00', marketCap='1000000',
+                     volume='1', name='Tiny')]
+        u = us_data.build_universe(rows, {'BRK-A': 7, 'BRK-B': 7, 'TINY': 9},
+                                   500)
+        self.assertEqual([x['ticker'] for x in u], ['BRK-B'])
+
+
+def synthetic_metric(i, rnd):
+    sales = rnd.uniform(1e3, 1e5)
+    op = sales * rnd.uniform(0.05, 0.4)
+    return dict(ticker='T{:03d}'.format(i), name='Co {}'.format(i), cik=i,
+                sector='S', industry='I', price=rnd.uniform(5, 500),
+                period_end='2026-09-30', mcap=rnd.uniform(500, 3e6), ev=1.0,
+                sales=sales, op_profit=op, net_profit=op * 0.7, ebitda=op,
+                equity=1.0, roe=rnd.uniform(-5, 40), roa=rnd.uniform(1, 20),
+                roce=rnd.uniform(1, 40), roic=rnd.uniform(1, 40),
+                sales_growth=rnd.uniform(-5, 30),
+                profit_growth=rnd.uniform(1, 50),
+                op_profit_growth=rnd.uniform(1, 50), pe=rnd.uniform(5, 60),
+                pb=rnd.uniform(0.5, 20), ev_ebitda=rnd.uniform(3, 40),
+                earnings_yield=rnd.uniform(1, 15))
+
+
+class TestRanking(unittest.TestCase):
+
+    def test_screen(self):
+        m = synthetic_metric(1, random.Random(1))
+        m.update(roe=10, sales_growth=5, mcap=5000)
+        self.assertTrue(rank.passes_screen(m, 1000))
+        self.assertFalse(rank.passes_screen(dict(m, roe=-1), 1000))
+        self.assertFalse(rank.passes_screen(dict(m, mcap=900), 1000))
+        self.assertFalse(rank.passes_screen(dict(m, net_profit=m['sales']),
+                                            1000))
+
+    def test_best_stock_ranks_first(self):
+        rnd = random.Random(7)
+        metrics = [synthetic_metric(i, rnd) for i in range(50)]
+        for m in metrics:
+            m.update(roe=abs(m['roe']) + 1, sales_growth=abs(m['sales_growth']) + 1)
+        best = dict(metrics[0], ticker='BEST', roe=99, roa=99, roce=99,
+                    roic=99, sales_growth=99, profit_growth=99,
+                    op_profit_growth=99, pe=1, pb=0.1, ev_ebitda=1,
+                    earnings_yield=99)
+        ranked = rank.build_ranking(metrics + [best], 500, 100)
+        self.assertEqual(ranked[0]['ticker'], 'BEST')
+        self.assertEqual([r['rank'] for r in ranked],
+                         list(range(1, len(ranked) + 1)))
+
+    def test_largest_only(self):
+        rnd = random.Random(3)
+        metrics = [synthetic_metric(i, rnd) for i in range(40)]
+        for m in metrics:
+            m.update(roe=10, sales_growth=10)
+        ranked = rank.build_ranking(metrics, 10, 0)
+        top10 = sorted(metrics, key=lambda m: m['mcap'], reverse=True)[:10]
+        self.assertEqual({r['ticker'] for r in ranked},
+                         {m['ticker'] for m in top10})
+
+    def test_sold_tracking(self):
+        def rows(order):
+            return [dict(ticker=t, rank=i + 1) for i, t in enumerate(order)]
+        now = 1_800_000_000
+        prev = dict(data=rows('ABCDEFGH'),
+                    sold={'Z': now - 86400 * 100, 'C': now - 86400})
+        sold = rank.update_sold(prev, rows('CDABEFGH'), now, 0.25)
+        # A, B were top-2 and fell out; C is back in; Z expired (>90 days)
+        self.assertEqual(sold, {'A': now, 'B': now})
+
+    def test_sold_ignores_old_india_format(self):
+        prev = dict(data=[dict(name='C P C L', rank=1)], sold={'X': 1})
+        self.assertEqual(rank.update_sold(prev, [dict(ticker='A', rank=1)],
+                                          2_000_000_000, 0.25), {})
+
+    def test_end_to_end_cli(self):
+        rnd = random.Random(11)
+        metrics = [synthetic_metric(i, rnd) for i in range(700)]
+        with tempfile.TemporaryDirectory() as tmp:
+            mfile = os.path.join(tmp, 'metrics.json')
+            out = os.path.join(tmp, 'magicrank.json')
+            with open(mfile, 'w') as fd:
+                json.dump(metrics, fd)
+            rank.main(['--metrics-file', mfile, '--output', out,
+                       '--min-count', '10'])
+            with open(out) as fd:
+                result = json.load(fd)
+        self.assertEqual(result['currency'], 'USD')
+        self.assertTrue(10 <= len(result['data']) <= 500)
+        self.assertEqual(result['data'][0]['rank'], 1)
+
+    def test_min_count_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mfile = os.path.join(tmp, 'metrics.json')
+            with open(mfile, 'w') as fd:
+                json.dump([], fd)
+            with self.assertRaises(SystemExit):
+                rank.main(['--metrics-file', mfile,
+                           '--output', os.path.join(tmp, 'o.json')])
+
+
+if __name__ == '__main__':
+    unittest.main()

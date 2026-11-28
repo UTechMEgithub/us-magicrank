@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>US MagicRank</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css">
+<link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css">
+<link rel="stylesheet" href="https://cdn.datatables.net/fixedheader/3.4.0/css/fixedHeader.dataTables.min.css">
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.datatables.net/fixedheader/3.4.0/js/dataTables.fixedHeader.min.js"></script>
+<style>
+  body { font-size: 0.85rem; padding: 0.5rem; }
+  #rank td, #rank th { text-align: center; white-space: nowrap; }
+  #rank td.stock { text-align: left; }
+  .buy { color: #1a7f37; }
+  .sell { color: #c62828; }
+  .median th { font-weight: normal; }
+  small.meta { color: #666; }
+  footer { color: #777; font-size: 0.75rem; margin-top: 1rem; text-align: center; }
+</style>
+</head>
+<body>
+<p id="timestamp" class="text-center">Loading…</p>
+<div id="head" class="row mb-2">
+  <div class="col"></div>
+  <input id="filter" type="text" class="col form-control form-control-sm text-center" placeholder="Search ticker, name or sector">
+  <input id="amount" type="text" class="col form-control form-control-sm text-center" placeholder="Amount to invest (USD)">
+  <div class="col"></div>
+</div>
+
+<table id="sold" class="table table-sm table-striped table-bordered compact" style="display:none">
+  <thead><tr><th>Week of</th><th>Dropped out of the buy group</th></tr></thead>
+</table>
+
+<table id="rank" class="table table-sm table-striped table-bordered compact" style="width:100%">
+  <thead>
+    <tr>
+      <th colspan="3">Group</th>
+      <th colspan="4">Quality (%)</th>
+      <th colspan="3">Growth, TTM YoY (%)</th>
+      <th colspan="4">Valuation</th>
+      <th colspan="4">Size (TTM, $M)</th>
+    </tr>
+    <tr class="median buy" id="median_buy"></tr>
+    <tr class="median" id="median_all"></tr>
+    <tr class="median sell" id="median_sell"></tr>
+    <tr>
+      <th>Rank</th><th>Stock</th><th>Sector</th>
+      <th>ROCE</th><th>ROIC</th><th>ROE</th><th>ROA</th>
+      <th>Profit</th><th>OProfit</th><th>Sales</th>
+      <th>PE</th><th>EYield</th><th>PB</th><th>EV/EBITDA</th>
+      <th>Profit</th><th>OProfit</th><th>Sales</th><th>MCap $B</th>
+    </tr>
+  </thead>
+</table>
+
+<footer>
+  Fundamentals: SEC EDGAR XBRL filings (10-K/10-Q). Prices: Nasdaq. Computed nightly.
+  For research and education only. This is not investment advice.
+  <a id="method" href="docs/PRODUCT_DESIGN_ARCHITECTURE.md">Methodology</a>
+</footer>
+
+<script>
+const G = {}
+
+// Numeric columns after Rank, Stock, Sector (field, decimals)
+const COLUMNS = [
+  ['roce', 0], ['roic', 0], ['roe', 0], ['roa', 0],
+  ['profit_growth', 0], ['op_profit_growth', 0], ['sales_growth', 0],
+  ['pe', 1], ['earnings_yield', 1], ['pb', 1], ['ev_ebitda', 1],
+  ['net_profit', 0], ['op_profit', 0], ['sales', 0], ['mcap_b', 1],
+]
+
+// On GitHub Pages, link docs to the rendered file in the repository
+function docUrl(path) {
+  if (!location.hostname.endsWith('.github.io')) return path
+  const user = location.hostname.split('.')[0]
+  const first = location.pathname.split('/').filter(Boolean)[0]
+  const repo = first && !first.includes('.') ? first : location.hostname
+  return 'https://github.com/' + user + '/' + repo + '/blob/HEAD/' + path
+}
+$('#method').attr('href', docUrl('docs/PRODUCT_DESIGN_ARCHITECTURE.md'))
+
+function round(v, d) {
+  const f = Math.pow(10, d)
+  return Math.round(v * f) / f
+}
+
+function median(values) {
+  const a = values.filter(v => v !== null && !isNaN(v)).sort((x, y) => x - y)
+  if (!a.length) return ''
+  const m = Math.floor(a.length / 2)
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2
+}
+
+function buyCount() {
+  return Math.floor(G.data.data.length * (G.data.buy_fraction || 0.25))
+}
+
+fetch('magicrank.json', {cache: 'no-cache'})
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json() })
+  .then(data => {
+    G.data = data
+    data.data.forEach(d => d.mcap_b = d.mcap / 1000)
+    const age = Math.floor((Date.now() / 1000 - data.date) / 3600)
+    $('#timestamp').html(
+      '<a href="' + docUrl(data.url) + '">Profitable and Growing US stocks</a> - ' +
+      'refreshed ' + age + ' hours ago - <a href="#sold">Recently sold</a>')
+    renderSold()
+    hashchange()
+  })
+  .catch(() => $('#timestamp').text(
+    'No ranking published yet. Run the MagicRank workflow from the Actions tab.'))
+
+function renderSold() {
+  // Group sell dates by week (Sunday), like the original site
+  const current = new Set(G.data.data.map(d => d.ticker))
+  const weeks = {}
+  Object.entries(G.data.sold).forEach(([ticker, ts]) => {
+    const d = new Date(ts * 1000)
+    d.setDate(d.getDate() - d.getDay())
+    const key = d.toISOString().substr(0, 10)
+    // Bold = no longer in the ranked universe at all
+    const label = current.has(ticker) ? ticker : '<strong>' + ticker + '</strong>'
+    ;(weeks[key] = weeks[key] || []).push(label)
+  })
+  $('#sold').DataTable({
+    paging: false, info: false, searching: false, order: [[0, 'desc']],
+    data: Object.keys(weeks).map(k => [k, weeks[k].sort().join(', ')]),
+  })
+}
+
+function rows(amount) {
+  const n = buyCount()
+  return G.data.data.map((d, i) => {
+    const qty = amount > 0 && i < n ? Math.ceil(amount / (n * d.price)) : 0
+    const link = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=' + d.cik
+    const stock = '<a href="' + link + '" target="_blank" rel="noopener">' + d.ticker +
+      '</a> <small class="meta">' + d.name + ' - $' + d.price +
+      (qty ? ' × ' + qty : '') + '</small>'
+    return [d.rank, stock, d.sector].concat(COLUMNS.map(([f, dec]) => round(d[f], dec)))
+  })
+}
+
+function renderMedians(data) {
+  const n = buyCount()
+  const groups = {
+    buy: ['Buy (top ' + n + ')', data.slice(0, n)],
+    all: ['All (' + data.length + ')', data],
+    sell: ['Sell (bottom ' + (data.length - n) + ')', data.slice(n)],
+  }
+  Object.entries(groups).forEach(([id, [label, items]]) => {
+    const cells = COLUMNS.map(([f, dec]) => {
+      const m = median(items.map(d => d[f]))
+      return '<th>' + (m === '' ? '' : round(m, dec)) + '</th>'
+    })
+    $('#median_' + id).html('<th colspan="3">' + label + '</th>' + cells.join(''))
+  })
+}
+
+function render() {
+  const amount = parseFloat(($('#amount').val() || '').replace(/[$,]/g, '')) || 0
+  const n = buyCount()
+  renderMedians(G.data.data)
+  if (G.rank) {
+    G.rank.clear().rows.add(rows(amount)).draw(false)
+    return
+  }
+  G.rank = $('#rank').DataTable({
+    data: rows(amount), paging: false, info: false, fixedHeader: true,
+    order: [[0, 'asc']], dom: 't',
+    columnDefs: [{targets: 1, className: 'stock'}],
+    createdRow: (row, d) => $(row).addClass(d[0] <= n ? 'buy' : 'sell'),
+  })
+  G.rank.search($('#filter').val()).draw()
+}
+
+function hashchange() {
+  const sold = location.hash === '#sold'
+  $('#sold, #sold_wrapper').toggle(sold)
+  $('#rank, #head, #rank_wrapper').toggle(!sold)
+  if (!sold) render()
+}
+
+$('#amount').on('keyup', () => G.data && render())
+$('#filter').on('keyup', function () { G.rank && G.rank.search(this.value).draw() })
+$(window).on('hashchange', hashchange)
+</script>
+</body>
+</html>
