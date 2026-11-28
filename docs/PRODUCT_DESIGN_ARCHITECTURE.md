@@ -60,7 +60,7 @@ and growing, which offer the best mix of quality, growth and price right now?"*
 | Universe, price, market cap, sector | Nasdaq stock screener JSON (`api.nasdaq.com/api/screener/stocks?download=true`) | One request returns every NYSE, NASDAQ and AMEX listing. Needs browser-like headers. |
 | Ticker → SEC CIK | `sec.gov/files/company_tickers.json` | |
 | Fundamentals | SEC EDGAR XBRL **companyfacts**: the bulk `companyfacts.zip` (rebuilt nightly, about 1 GB+) in CI, or the per-company API `data.sec.gov/api/xbrl/companyfacts/CIK##########.json` locally | Official figures from 10-K and 10-Q filings. SEC fair-access policy: a User-Agent with contact details and at most 10 requests per second. |
-| Shares outstanding | `dei:EntityCommonStockSharesOutstanding` from the latest cover page | Summed across share classes. Market cap = price × total shares, falling back to Nasdaq's market cap. |
+| Market cap | Nasdaq screener | Nasdaq reports the whole company's value on every share-class listing (BRK-A and BRK-B both show about $1.28T), so classes with very different prices are handled. Fallback: price × `dei:EntityCommonStockSharesOutstanding` from the SEC. |
 
 When a company has several listed share classes (GOOG/GOOGL, BRK-A/BRK-B), it appears **once**, under
 the class with the highest dollar volume.

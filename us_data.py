@@ -640,8 +640,13 @@ def compute_metrics(company, companyfacts, as_of,
     cash = (latest_instant(inst('cash')) or 0.0) + \
            (latest_instant(inst('short_term_investments')) or 0.0)
 
-    shares = shares_outstanding(companyfacts)
-    mcap = company['price'] * shares if shares else company['nasdaq_mcap'] * M
+    # Nasdaq reports the whole company's market cap on every share-class
+    # listing (BRK-A and BRK-B both show ~$1.28T), which handles classes with
+    # different prices. SEC shares x price is the fallback.
+    mcap = company['nasdaq_mcap'] * M
+    if not mcap or mcap <= 0:
+        shares = shares_outstanding(companyfacts)
+        mcap = company['price'] * shares if shares else 0
     if not mcap or mcap <= 0:
         return None, 'no market cap'
 

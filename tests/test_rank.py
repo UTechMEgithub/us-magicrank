@@ -270,7 +270,7 @@ class TestFallbacks(unittest.TestCase):
 
 class TestMetrics(unittest.TestCase):
     company = dict(ticker='TEST', name='Test Corp', cik=1, sector='Tech',
-                   industry='Software', price=50.0, nasdaq_mcap=1.0)
+                   industry='Software', price=50.0, nasdaq_mcap=50000.0)
 
     def test_compute_metrics(self):
         m, reason = us_data.compute_metrics(
@@ -288,6 +288,12 @@ class TestMetrics(unittest.TestCase):
         self.assertAlmostEqual(m['pb'], 10.0)
         self.assertAlmostEqual(m['ev_ebitda'], 50500 / 1000)
         self.assertAlmostEqual(m['earnings_yield'], 800 / 50500 * 100)
+
+    def test_mcap_falls_back_to_sec_shares(self):
+        company = dict(self.company, nasdaq_mcap=0.0, price=10.0)
+        m, _ = us_data.compute_metrics(
+            company, steady_company(growth=0.0), D(2026, 11, 28))
+        self.assertAlmostEqual(m['mcap'], 10000)        # 10 * (6e8 + 4e8)
 
     def test_stale_filings_rejected(self):
         m, reason = us_data.compute_metrics(
