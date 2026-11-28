@@ -166,6 +166,14 @@ class TestMetrics(unittest.TestCase):
         self.assertIsNone(m)
         self.assertIn('stale', reason)
 
+    def test_clean_name(self):
+        for raw, want in [
+                ('Micron Technology, Inc. Common Stock', 'Micron Technology, Inc.'),
+                ('Alphabet Inc. Class A Common Stock', 'Alphabet Inc.'),
+                ('Kennametal Inc. Capital Stock', 'Kennametal Inc.'),
+                ('Dorian LPG Ltd.', 'Dorian LPG Ltd.')]:
+            self.assertEqual(us_data.clean_name(raw), want)
+
     def test_universe_dedup_and_parse(self):
         rows = [dict(symbol='BRK/A', lastsale='$700,000.00', marketCap='1e12',
                      volume='100', name='Berkshire A'),

@@ -40,6 +40,15 @@ jobs:
           SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
         run: python rank.py
 
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics
+          path: .cache/skipped.json
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Commit
         run: |
           git config user.name github-actions

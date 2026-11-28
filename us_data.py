@@ -15,6 +15,7 @@ import io
 import json
 import logging
 import os
+import re
 import time
 import zipfile
 
@@ -108,6 +109,18 @@ def parse_money(text):
         return float(text)
     except ValueError:
         return None
+
+
+_NAME_SUFFIXES = re.compile(
+    r'\s+(-\s+)?((Class|Series) [A-Z0-9]+\s+)?(Common|Ordinary|Capital)\s+'
+    r'(Stock|Shares)\b.*$|\s+(American Depositary|ADS|ADR)\b.*$',
+    re.IGNORECASE)
+
+
+def clean_name(name):
+    """'Micron Technology, Inc. Common Stock' -> 'Micron Technology, Inc.'"""
+    cleaned = _NAME_SUFFIXES.sub('', name.strip()).strip(' ,-')
+    return cleaned or name.strip()
 
 
 def normalize_ticker(symbol):
@@ -226,7 +239,7 @@ def build_universe(nasdaq_rows, ticker_to_cik, min_mcap_musd):
         if not cik or not price or price <= 0:
             continue
         item = dict(ticker=ticker, cik=cik, price=price,
-                    name=(row.get('name') or ticker).strip(),
+                    name=clean_name(row.get('name') or ticker),
                     sector=(row.get('sector') or '').strip(),
                     industry=(row.get('industry') or '').strip(),
                     nasdaq_mcap=(mcap or 0) / 1e6,
