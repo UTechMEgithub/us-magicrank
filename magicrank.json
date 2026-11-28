@@ -384,7 +384,7 @@
    "financial": true,
    "industry": "Building operators",
    "mcap": 83289.4,
-   "name": "Brookfield Asset Management Inc Class A Limited Voting Shares",
+   "name": "Brookfield Asset Management Inc",
    "net_profit": 5372.0,
    "op_profit": 6274.0,
    "op_profit_growth": 122.48,
@@ -15503,7 +15503,7 @@
    "ticker": "RVTY"
   }
  ],
- "date": 1795853111,
+ "date": 1795892439,
  "sold": {},
  "sources": [
   "https://www.sec.gov/edgar (XBRL company facts)",
