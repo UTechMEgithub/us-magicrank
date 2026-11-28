@@ -48,7 +48,6 @@ and growing, which offer the best mix of quality, growth and price right now?"*
 
 ### Non-goals
 * Placing trades (`icicidirect.py` is not ported).
-* Banks, insurers and other companies without an operating-income line. They fail the screen naturally, as most banks did on screener.in.
 * Intraday prices or real-time data.
 * Foreign private issuers that file in IFRS (20-F/40-F), since the pipeline reads US-GAAP data only.
 
@@ -87,14 +86,14 @@ Many large non-financial companies (Eli Lilly, Merck, Pfizer, IBM, GE, Chevron, 
 2. the same without interest, when no current interest line is tagged;
 3. revenue − total costs and expenses.
 
-Each stock's `op_source` field records which one was used. Companies in Nasdaq's **Finance** sector never get a derived EBIT: for banks, brokers and insurers interest is an operating cost and EBIT is meaningless. They are ranked only if they report an operating-income line themselves.
+Each stock's `op_source` field records which one was used. Financial companies never get this derived EBIT. For banks, brokers and insurers interest is an operating cost, so adding it back would overstate profit. They use the definitions in section 3.6 instead.
 
 Equity also accepts partners' capital and members' equity (MLPs and LLCs). Revenue also accepts utility, mining, oil and gas, healthcare and lease revenue tags.
 
 #### Who is out of scope
 Running `tools/diagnose.py` on the first run showed these remaining skips. All of them are intentionally out of scope:
 * foreign private issuers filing IFRS, or annual-only 20-F/40-F reports;
-* banks, brokers, insurers, mortgage REITs and business-development companies;
+* financial companies whose filings lack the line items in section 3.6 (some brokers and business-development companies);
 * pre-revenue biotech, closed-end funds and ETFs (no XBRL financial statements);
 * new listings and spin-offs with less than a year of history.
 
@@ -135,6 +134,22 @@ Differences from the original, kept deliberately small:
 * Stocks are keyed by **ticker**, not company name (US names are not unique short codes).
 * The original page sized positions on the top 20% but coloured the top 25%. The port uses 25% for both.
 * The run refuses to publish if fewer than 300 stocks qualify (`--min-count`), so a broken data source can't wipe out the site. The original used `assert len == 500`.
+
+### 3.6 Financial companies
+The original ranks banks, NBFCs, insurers and asset managers in the same 500 as everyone else. screener.in supplies bank-specific figures for its columns, and banks typically land between ranks 240 and 400 because of their low returns on capital. The US version does the same with these definitions.
+
+A company is treated as **financial** when it is in Nasdaq's Finance sector, or its filings contain bank or insurer line items (deposits, interest-and-dividend income, premiums earned, policyholder benefits). The financial definitions apply only if it does **not** report an operating-income line. Companies that do, such as payment networks, are treated like any other company.
+
+| Field | Financial definition |
+|---|---|
+| Sales | Interest & dividend income + non-interest income (gross, like screener.in's "Revenue" for banks). Falls back to total revenue (insurers: premiums + investment income) or revenue net of interest expense. |
+| Operating profit | Pre-tax income (or net income + income tax). Interest is **not** added back. |
+| EBITDA | = operating profit |
+| EV | = market cap. Deposits, loans, cash and borrowings are the business itself, not financing. |
+| ROCE / ROIC | Operating profit (after tax for ROIC) ÷ (equity + borrowed debt), deposits excluded |
+| ROE, ROA, P/E, P/B, growth | Same as for other companies |
+
+Financial companies go through the same screen and scoring. They are marked **FIN** on the site, and `financial: true` in `magicrank.json`.
 
 ## 4. Architecture
 
@@ -181,7 +196,7 @@ flowchart LR
   "data": [{
     "rank": 1, "score": 123.4,
     "ticker": "XYZ", "name": "...", "cik": 123, "sector": "...", "industry": "...",
-    "price": 12.34, "period_end": "2026-09-30", "op_source": "OperatingIncomeLoss",
+    "price": 12.34, "period_end": "2026-09-30", "op_source": "OperatingIncomeLoss", "financial": false,
     "mcap": 0, "ev": 0, "sales": 0, "op_profit": 0, "net_profit": 0, "ebitda": 0, "equity": 0,
     "roe": 0, "roa": 0, "roce": 0, "roic": 0,
     "sales_growth": 0, "profit_growth": 0, "op_profit_growth": 0,

@@ -214,13 +214,49 @@ class TestFallbacks(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertAlmostEqual(m['op_profit'], 600 + 160)   # NI + tax
 
-    def test_no_ebit_proxy_for_financials(self):
+    def test_financial_uses_pretax_not_ebit_proxy(self):
         facts = steady_company(growth=0.0)
-        facts['facts']['us-gaap'].pop('OperatingIncomeLoss')
+        g = facts['facts']['us-gaap']
+        g.pop('OperatingIncomeLoss')
+        pretax = g['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest']['units']['USD']
+        # A bank's interest expense is large; it must NOT be added back
+        g['InterestExpense'] = {'units': {'USD': [dict(f, val=f['val'] * 5)
+                                                  for f in pretax]}}
         company = dict(TestMetrics.company, sector='Finance')
         m, reason = us_data.compute_metrics(company, facts, D(2026, 11, 28))
-        self.assertIsNone(m)
-        self.assertIn('operating income', reason)
+        self.assertIsNone(reason)
+        self.assertTrue(m['financial'])
+        self.assertEqual(m['op_source'], 'pre-tax income (financial)')
+        self.assertAlmostEqual(m['op_profit'], 800)
+        self.assertAlmostEqual(m['ev'], m['mcap'])              # EV = mcap
+        self.assertAlmostEqual(m['roce'], 800 / 6000 * 100)     # equity + debt
+        self.assertAlmostEqual(m['earnings_yield'], 800 / 50000 * 100)
+
+    def test_bank_gross_revenue(self):
+        # Revenue = interest & dividend income + non-interest income
+        facts = steady_company(growth=0.0)
+        g = facts['facts']['us-gaap']
+        g.pop('OperatingIncomeLoss')
+        rev = g.pop('Revenues')['units']['USD']
+        g['InterestAndDividendIncomeOperating'] = {'units': {'USD': [
+            dict(f, val=f['val'] * 0.75) for f in rev]}}
+        g['NoninterestIncome'] = {'units': {'USD': [
+            dict(f, val=f['val'] * 0.25) for f in rev]}}
+        g['Deposits'] = {'units': {'USD': [fact(None, D(2026, 9, 30), 1e10)]}}
+        company = dict(TestMetrics.company, sector='Real Estate')  # marker-based
+        m, reason = us_data.compute_metrics(company, facts, D(2026, 11, 28))
+        self.assertIsNone(reason)
+        self.assertTrue(m['financial'])
+        self.assertAlmostEqual(m['sales'], 4000)
+
+    def test_financial_with_operating_income_is_normal(self):
+        # e.g. payment networks report operating income: normal treatment
+        company = dict(TestMetrics.company, sector='Finance')
+        m, reason = us_data.compute_metrics(
+            company, steady_company(growth=0.0), D(2026, 11, 28))
+        self.assertIsNone(reason)
+        self.assertFalse(m['financial'])
+        self.assertEqual(m['op_source'], 'OperatingIncomeLoss')
 
     def test_partners_capital_as_equity(self):
         facts = steady_company(growth=0.0)

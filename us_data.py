@@ -50,6 +50,13 @@ CONCEPTS = {
         'HealthCareOrganizationRevenue',
         'OperatingLeasesIncomeStatementLeaseRevenue',
     ],
+    # Financial companies (banks, insurers, brokers, asset managers):
+    # gross revenue = interest & dividend income + non-interest income
+    'interest_income': ['InterestAndDividendIncomeOperating',
+                        'InterestIncomeOperating'],
+    'noninterest_income': ['NoninterestIncome'],
+    'financial_revenue': ['Revenues', 'RevenuesNetOfInterestExpense',
+                          'RevenueFromContractWithCustomerExcludingAssessedTax'],
     'operating_income': ['OperatingIncomeLoss'],
     'net_income': [
         'NetIncomeLoss',
@@ -484,9 +491,38 @@ def shares_outstanding(companyfacts):
     return total or None
 
 
-# Banks, brokers, insurers and asset managers have no meaningful EBIT; they
-# are ranked only if they report an operating income line themselves.
+# Banks, brokers, insurers and asset managers: interest is an operating cost
+# for them, so "pre-tax income + interest" would overstate EBIT. Unless they
+# report an operating income line themselves, they use the financial
+# definitions in compute_metrics (operating profit = pre-tax income).
 NO_EBIT_PROXY_SECTORS = {'Finance'}
+FINANCIAL_MARKERS = ['InterestAndDividendIncomeOperating',
+                     'InterestIncomeOperating', 'InterestExpenseDeposits',
+                     'Deposits', 'PremiumsEarnedNet',
+                     'PolicyholderBenefitsAndClaimsIncurredNet']
+
+
+def looks_financial(company, companyfacts):
+    """Nasdaq 'Finance' sector, or bank/insurer line items in the filings
+    (catches e.g. mortgage REITs classified as Real Estate)."""
+    if company.get('sector') in NO_EBIT_PROXY_SECTORS:
+        return True
+    gaap = (companyfacts or {}).get('facts', {}).get('us-gaap', {})
+    return any(c in gaap for c in FINANCIAL_MARKERS)
+
+
+def financial_revenue(dur):
+    """Candidate revenue series for a financial company, best first."""
+    return [combine(dur('interest_income'), dur('noninterest_income')),
+            dur('financial_revenue')]
+
+
+def pretax_or_derived(dur, end):
+    """Pre-tax income, else net income + income tax, for `end`."""
+    pretax = dur('pretax_income')
+    if ttm_pair(pretax, end)[0] is None:
+        pretax = combine(dur('net_income'), dur('income_tax'))
+    return pretax
 
 
 def _describe(periods):
@@ -504,9 +540,7 @@ def operating_income_proxy(companyfacts, dur, end):
     pre-tax isn't tagged) plus interest expense; else revenue - total costs
     and expenses. Returns (ttm, prior_ttm, source) or (None, None, None).
     """
-    pretax = dur('pretax_income')
-    if ttm_pair(pretax, end)[0] is None:
-        pretax = combine(dur('net_income'), dur('income_tax'))
+    pretax = pretax_or_derived(dur, end)
     if ttm_pair(pretax, end)[0] is not None:
         net = duration_periods(companyfacts,
                                ['InterestIncomeExpenseNonoperatingNet'])
@@ -552,8 +586,15 @@ def compute_metrics(company, companyfacts, as_of,
     def inst(key):
         return instant_values(companyfacts, CONCEPTS[key])
 
+    financial = looks_financial(company, companyfacts)
     revenue = dur('revenue')
     q_end, sales, sales_prev = ttm(revenue)
+    if financial:
+        for candidate in financial_revenue(dur):
+            end, cur, prev = ttm(candidate)
+            if end is not None and (q_end is None or end >= q_end):
+                revenue, q_end, sales, sales_prev = candidate, end, cur, prev
+                break
     if q_end is None:
         return None, 'no revenue history ({})'.format(_describe(revenue))
     if (as_of - q_end).days > max_staleness_days:
@@ -561,7 +602,12 @@ def compute_metrics(company, companyfacts, as_of,
 
     op_source = 'OperatingIncomeLoss'
     op, op_prev = ttm_pair(dur('operating_income'), q_end)
-    if op is None and company.get('sector') not in NO_EBIT_PROXY_SECTORS:
+    bank_mode = False
+    if op is None and financial:
+        # Financial definitions: operating profit = pre-tax income
+        op, op_prev = ttm_pair(pretax_or_derived(dur, q_end), q_end)
+        op_source, bank_mode = 'pre-tax income (financial)', True
+    elif op is None:
         op, op_prev, op_source = operating_income_proxy(companyfacts, dur,
                                                         q_end)
     ni, ni_prev = ttm_pair(dur('net_income'), q_end)
@@ -598,10 +644,18 @@ def compute_metrics(company, companyfacts, as_of,
     if tax is not None and pretax and pretax > 0:
         tax_rate = min(max(tax / pretax, 0.0), 0.5)
 
-    ebitda = op + (dep or 0.0)
-    ev = mcap + debt - cash
-    capital_employed = assets - cur_liab
-    invested_capital = equity + debt - cash
+    if bank_mode:
+        # Deposits, loans, cash and borrowings are the business itself, so
+        # enterprise value is just the market cap and capital is equity +
+        # borrowed debt (deposits excluded).
+        ebitda = op
+        ev = mcap
+        capital_employed = invested_capital = equity + debt
+    else:
+        ebitda = op + (dep or 0.0)
+        ev = mcap + debt - cash
+        capital_employed = assets - cur_liab
+        invested_capital = equity + debt - cash
 
     def pct(num, den):
         return 100.0 * num / den if den and den > 0 else None
@@ -615,6 +669,7 @@ def compute_metrics(company, companyfacts, as_of,
         price=round(company['price'], 2),
         period_end=q_end.isoformat(),
         op_source=op_source,
+        financial=bank_mode,
 
         mcap=mcap / M, ev=ev / M,
         sales=sales / M, op_profit=op / M, net_profit=ni / M,
