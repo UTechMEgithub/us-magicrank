@@ -53,7 +53,10 @@ CONCEPTS = {
     # Financial companies (banks, insurers, brokers, asset managers):
     # gross revenue = interest & dividend income + non-interest income
     'interest_income': ['InterestAndDividendIncomeOperating',
-                        'InterestIncomeOperating'],
+                        'InterestIncomeOperating',
+                        'InvestmentIncomeInterestAndDividend',
+                        'InvestmentIncomeInterest',
+                        'GrossInvestmentIncomeOperating'],
     'noninterest_income': ['NoninterestIncome'],
     'financial_revenue': ['Revenues', 'RevenuesNetOfInterestExpense',
                           'RevenueFromContractWithCustomerExcludingAssessedTax'],
@@ -498,6 +501,7 @@ def shares_outstanding(companyfacts):
 NO_EBIT_PROXY_SECTORS = {'Finance'}
 FINANCIAL_MARKERS = ['InterestAndDividendIncomeOperating',
                      'InterestIncomeOperating', 'InterestExpenseDeposits',
+                     'GrossInvestmentIncomeOperating',
                      'Deposits', 'PremiumsEarnedNet',
                      'PolicyholderBenefitsAndClaimsIncurredNet']
 
@@ -590,11 +594,12 @@ def compute_metrics(company, companyfacts, as_of,
     revenue = dur('revenue')
     q_end, sales, sales_prev = ttm(revenue)
     if financial:
-        for candidate in financial_revenue(dur):
+        # Use the most recent series; on a tie prefer gross interest +
+        # non-interest income, then total revenue.
+        for candidate in reversed(financial_revenue(dur)):
             end, cur, prev = ttm(candidate)
             if end is not None and (q_end is None or end >= q_end):
                 revenue, q_end, sales, sales_prev = candidate, end, cur, prev
-                break
     if q_end is None:
         return None, 'no revenue history ({})'.format(_describe(revenue))
     if (as_of - q_end).days > max_staleness_days:

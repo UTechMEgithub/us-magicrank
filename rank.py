@@ -119,6 +119,11 @@ def collect_metrics(args):
     ua = args.user_agent
     rows = us_data.download_nasdaq_universe()
     tickers = us_data.download_sec_tickers(ua)
+    os.makedirs(args.cache, exist_ok=True)
+    with open(os.path.join(args.cache, 'nasdaq.json'), 'w') as fd:
+        json.dump(rows, fd)
+    with open(os.path.join(args.cache, 'sec_tickers.json'), 'w') as fd:
+        json.dump(tickers, fd)
     universe = us_data.build_universe(rows, tickers, args.universe_min_mcap)
     os.makedirs(args.cache, exist_ok=True)
     with open(os.path.join(args.cache, 'universe.json'), 'w') as fd:

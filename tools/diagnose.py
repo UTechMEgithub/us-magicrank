@@ -56,7 +56,20 @@ def dump(tickers, universe, source):
         if not facts:
             print('== DUMP', t, 'no facts')
             continue
-        print('== DUMP', t, u['name'])
+        print('== DUMP', t, u['name'], '| price', u['price'],
+              '| nasdaq mcap $%.0fM' % u['nasdaq_mcap'])
+        try:
+            rows = json.load(open(os.path.join(CACHE, 'nasdaq.json')))
+            ciks = json.load(open(os.path.join(CACHE, 'sec_tickers.json')))
+            for r in rows:
+                if ciks.get(us_data.normalize_ticker(r['symbol'])) == u['cik']:
+                    print('   listing', r['symbol'], r.get('lastsale'),
+                          r.get('marketCap'), r.get('volume'))
+        except (OSError, ValueError):
+            pass
+        for f in us_data._facts(facts, 'EntityCommonStockSharesOutstanding',
+                                taxonomy='dei', unit='shares')[-6:]:
+            print('   shares', f['end'], f['val'], f.get('accn'), f.get('form'))
         for concept in us_data.CONCEPTS['revenue']:
             items = [f for f in us_data._facts(facts, concept)
                      if 'start' in f and f['end'] >= '2024-06']
