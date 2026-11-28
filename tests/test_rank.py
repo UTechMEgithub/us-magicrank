@@ -123,6 +123,17 @@ class TestQuarters(unittest.TestCase):
         self.assertAlmostEqual(cur, 4e9, places=0)
         self.assertAlmostEqual(us_data.growth(cur, prev), 0.0, places=6)
 
+    def test_missing_10q_uses_ytd_method(self):
+        # Like Cardinal Health: one 10-Q (and so two quarters) missing
+        facts = steady_company(growth=0.0)
+        usd = facts['facts']['us-gaap']['Revenues']['units']['USD']
+        usd[:] = [f for f in usd if f['end'] != '2026-06-30']
+        end, cur, prev = us_data.ttm(
+            us_data.duration_periods(facts, ['Revenues']))
+        self.assertEqual(end, D(2026, 9, 30))
+        self.assertAlmostEqual(cur, 4e9, places=0)
+        self.assertAlmostEqual(prev, 4e9, places=0)
+
     def test_gap_stops_series(self):
         periods = {(D(2026, 7, 1), D(2026, 9, 30)): 1.0,
                    (D(2026, 1, 1), D(2026, 3, 31)): 1.0}

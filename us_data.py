@@ -378,14 +378,65 @@ def quarter_series(periods, count=8):
     return series
 
 
+def _near(a, b, days):
+    return abs((a - b).days) <= days
+
+
+def ttm_at(periods, quarters, end):
+    """Trailing-twelve-month total for the period ending `end`, or None.
+
+    1. Sum of four consecutive single quarters ending at `end`.
+    2. Latest fiscal year + current YTD - prior-year YTD. This still works
+       when a single 10-Q is missing from the SEC data set.
+    """
+    total, cursor = 0.0, end
+    for _ in range(4):
+        match = next((e for e in quarters if _near(e, cursor, 3)), None)
+        if match is None:
+            break
+        q_start, value = quarters[match]
+        total += value
+        cursor = q_start - dt.timedelta(days=1)
+    else:
+        return total
+
+    years = [(s, e, v) for (s, e), v in periods.items()
+             if YEAR_DAYS[0] <= _days(s, e) <= YEAR_DAYS[1]
+             and e <= end + dt.timedelta(days=3)
+             and (end - e).days < YEAR_DAYS[1]]
+    if not years:
+        return None
+    fy_start, fy_end, fy_value = max(years, key=lambda y: y[1])
+    if _near(fy_end, end, 3):
+        return fy_value
+    current = [(s, e, v) for (s, e), v in periods.items()
+               if _near(s, fy_end + dt.timedelta(days=1), 7)
+               and _near(e, end, 3)]
+    if not current:
+        return None
+    c_start, c_end, c_value = current[0]
+    length = _days(c_start, c_end)
+    prior = [v for (s, e), v in periods.items()
+             if _near(s, fy_start, 7) and abs(_days(s, e) - length) <= 10]
+    if not prior:
+        return None
+    return fy_value + c_value - prior[0]
+
+
 def ttm(periods):
-    """(latest_quarter_end, ttm_value, prior_year_ttm_value or None)"""
-    series = quarter_series(periods, 8)
-    if len(series) < 4:
-        return None, None, None
-    current = sum(v for _, v in series[:4])
-    prior = sum(v for _, v in series[4:8]) if len(series) == 8 else None
-    return series[0][0], current, prior
+    """(latest_period_end, ttm_value, prior_year_ttm_value or None)"""
+    quarters = discrete_quarters(periods)
+    ends = sorted({e for (s, e) in periods
+                   if _days(s, e) <= YEAR_DAYS[1]}, reverse=True)
+    for end in ends[:3]:
+        current = ttm_at(periods, quarters, end)
+        if current is None:
+            continue
+        prior_end = next((e for e in ends
+                          if _near(e, end - dt.timedelta(days=365), 10)), None)
+        prior = ttm_at(periods, quarters, prior_end) if prior_end else None
+        return end, current, prior
+    return None, None, None
 
 
 def combine(*period_maps, signs=None):
@@ -471,7 +522,15 @@ def growth(current, prior):
     return 100.0 * (current - prior) / prior
 
 
-def compute_metrics(company, companyfacts, as_of, max_staleness_days=200):
+# Latest reported period may be this old. 280 days tolerates up to two
+# 10-Qs missing from the SEC data set (seen for multi-registrant utilities
+# and REITs); the site flags anything older than STALE_FLAG_DAYS.
+MAX_STALENESS_DAYS = 280
+STALE_FLAG_DAYS = 200
+
+
+def compute_metrics(company, companyfacts, as_of,
+                    max_staleness_days=MAX_STALENESS_DAYS):
     """All ranking metrics for one company, or (None, reason)."""
     M = 1e6
 

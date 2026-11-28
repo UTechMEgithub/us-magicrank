@@ -18,6 +18,7 @@
   .sell { color: #c62828; }
   .median th { font-weight: normal; }
   small.meta { color: #666; }
+  small.stale { color: #b26a00; }
   footer { color: #777; font-size: 0.75rem; margin-top: 1rem; text-align: center; }
 </style>
 </head>
@@ -137,9 +138,12 @@ function rows(amount) {
   return G.data.data.map((d, i) => {
     const qty = amount > 0 && i < n ? Math.ceil(amount / (n * d.price)) : 0
     const link = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=' + d.cik
+    const age = (G.data.date * 1000 - Date.parse(d.period_end)) / 86400000
+    const stale = age > 200 ? ' <small class="stale" title="Latest SEC data ends ' +
+      d.period_end + '">(data to ' + d.period_end.substr(0, 7) + ')</small>' : ''
     const stock = '<a href="' + link + '" target="_blank" rel="noopener">' + d.ticker +
       '</a> <small class="meta">' + d.name + ' - $' + d.price +
-      (qty ? ' × ' + qty : '') + '</small>'
+      (qty ? ' × ' + qty : '') + '</small>' + stale
     return [d.rank, stock, d.sector].concat(COLUMNS.map(([f, dec]) => round(d[f], dec)))
   })
 }
