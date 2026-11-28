@@ -72,6 +72,19 @@ def dump(tickers, universe, source):
                 print('   Q {} -> {} {:>16,.0f}'.format(q[end][0], end, q[end][1]))
         print('   series:', [(e.isoformat(), round(v)) for e, v in
                              us_data.quarter_series(periods, 8)])
+        for key in ('operating_income', 'net_income', 'pretax_income',
+                    'interest_expense', 'income_tax'):
+            for concept in us_data.CONCEPTS[key]:
+                p = us_data.duration_periods(facts, [concept])
+                if p:
+                    end, cur, prev = us_data.ttm(p)
+                    recent = sorted((k for k in p if k[1].isoformat() >= '2025-06'),
+                                    key=lambda k: (k[1], k[0]))
+                    print('   {:16} {:60.60} ttm {} {} prev {} | {}'.format(
+                        key, concept, end, _m(cur), _m(prev),
+                        ' '.join('{}..{}={}'.format(a.strftime('%y%m%d'),
+                                 b.strftime('%y%m%d'), _m(p[(a, b)]))
+                                 for a, b in recent[-8:])))
 
 
 def check(tickers, skipped):
@@ -99,6 +112,10 @@ def check(tickers, skipped):
                   _r(m['sales_growth']), _r(m['profit_growth']),
                   _r(m['op_profit_growth']), _r(m['roe']),
                   m['op_source'], m['period_end']))
+
+
+def _m(v):
+    return None if v is None else round(v / 1e6)
 
 
 def _r(v):
