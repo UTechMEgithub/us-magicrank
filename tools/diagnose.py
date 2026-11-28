@@ -55,6 +55,7 @@ def main():
     source = us_data.BulkFacts(os.path.join(CACHE, 'companyfacts.zip'))
     since = (dt.date.today() - dt.timedelta(days=400)).isoformat()
 
+    printed = collections.Counter()
     by_reason = collections.defaultdict(list)
     for ticker, reason in skipped.items():
         key = re.sub(r'\(.*\)', '', reason)
@@ -69,6 +70,10 @@ def main():
     for reason, tickers in by_reason.items():
         tickers.sort(key=lambda t: -universe.get(t, {}).get('nasdaq_mcap', 0))
         concept_freq = collections.defaultdict(collections.Counter)
+        details = collections.Counter(
+            re.sub(r'\d{4}-\d\d-\d\d|\d+', 'N', skipped[t])
+            for t in tickers)
+        print('-- details:', details.most_common(12))
         taxonomies = collections.Counter()
         sectors = collections.Counter()
         print('\n== {} ({})'.format(reason, len(tickers)))
@@ -80,7 +85,12 @@ def main():
             found = recent_concepts(facts, since)
             for group, names in found.items():
                 concept_freq[group].update(set(names))
-            if i < 40:
+            foreign = 'ifrs-full' in (facts or {}).get('facts', {}) or \
+                not facts
+            if foreign:
+                concept_freq['_foreign'].update(['n'])
+            if not foreign and printed[reason] < 40:
+                printed[reason] += 1
                 rev = [c for c in us_data.CONCEPTS['revenue']
                        if us_data._facts(facts or {}, c)]
                 print('{:6} ${:>8,.0f}M {:24.24} | {} | rev:{} dur:{} | {}'.format(
@@ -93,6 +103,7 @@ def main():
                         group, sorted(set(found.get(group, [])))[:8]))
         print('-- sectors:', sectors.most_common(10))
         print('-- taxonomies:', taxonomies.most_common())
+        print('-- foreign/IFRS or no facts:', concept_freq.pop('_foreign', {}))
         for group, counter in concept_freq.items():
             print('-- {} concepts:'.format(group), counter.most_common(15))
 

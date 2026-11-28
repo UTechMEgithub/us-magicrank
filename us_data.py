@@ -43,6 +43,12 @@ CONCEPTS = {
         'SalesRevenueNet',
         'SalesRevenueGoodsNet',
         'SalesRevenueServicesNet',
+        'RegulatedAndUnregulatedOperatingRevenue',
+        'ElectricUtilityRevenue',
+        'RevenueMineralSales',
+        'OilAndGasRevenue',
+        'HealthCareOrganizationRevenue',
+        'OperatingLeasesIncomeStatementLeaseRevenue',
     ],
     'operating_income': ['OperatingIncomeLoss'],
     'net_income': [
@@ -60,13 +66,25 @@ CONCEPTS = {
     'pretax_income': [
         'IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest',
         'IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments',
+        'IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic',
     ],
+    'interest_expense': [
+        'InterestExpense',
+        'InterestExpenseNonoperating',
+        'InterestExpenseDebt',
+        'InterestAndDebtExpense',
+        'InterestExpenseNet',
+    ],
+    'costs_and_expenses': ['CostsAndExpenses', 'OperatingCostsAndExpenses'],
     # Instant (balance sheet) concepts
     'assets': ['Assets'],
     'current_liabilities': ['LiabilitiesCurrent'],
     'equity': [
         'StockholdersEquity',
         'StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest',
+        'PartnersCapital',
+        'PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest',
+        'MembersEquity',
     ],
     'long_term_debt': ['LongTermDebt', 'LongTermDebtNoncurrent'],
     'current_debt': ['LongTermDebtCurrent', 'DebtCurrent'],
@@ -92,10 +110,6 @@ DEFAULT_TAX_RATE = 0.21     # US federal statutory rate, used when unknown
 
 def _date(s):
     return dt.date.fromisoformat(s)
-
-
-def _months(start, end):
-    return round(((end - start).days + 1) / 30.44)
 
 
 def parse_money(text):
@@ -295,40 +309,49 @@ def instant_values(companyfacts, concepts):
     return result
 
 
+QUARTER_DAYS = (80, 125)      # 12..17 weeks: 13-week, 12- and 16-week quarters
+YEAR_DAYS = (350, 380)        # incl. 52/53-week fiscal years
+
+
+def _days(start, end):
+    return (end - start).days + 1
+
+
+def _is_quarter(days):
+    return QUARTER_DAYS[0] <= days <= QUARTER_DAYS[1]
+
+
 def discrete_quarters(periods):
-    """Derive 3-month values {end: (start, value)} from reported durations.
+    """Derive single-quarter values {end: (start, value)} from durations.
 
-    10-Qs report 3-month and year-to-date figures (cash-flow items often
-    YTD only); 10-Ks report only the full year. Q4 and missing quarters are
-    derived by subtraction: (N+3)-month YTD minus N-month YTD of the same
-    fiscal year.
+    10-Qs report quarter and year-to-date (YTD) figures (cash-flow items
+    often YTD only); 10-Ks report only the full year. Missing quarters,
+    including Q4, are derived by subtraction: a longer YTD minus a shorter
+    YTD of the same fiscal year whose end is one quarter earlier. Lengths
+    are measured in days, so 52/53-week years with 12- or 16-week quarters
+    (e.g. Costco) work too.
     """
-    by_len = {3: [], 6: [], 9: [], 12: []}
-    for (start, end), val in periods.items():
-        m = _months(start, end)
-        if m in by_len:
-            by_len[m].append((start, end, val))
-
-    quarters = {end: (start, val) for start, end, val in by_len[3]}
-    # Treat the quarter itself as a 3-month "YTD" for Q1 of each fiscal year
-    ytd = {m: by_len[m] for m in (6, 9, 12)}
-    ytd[3] = by_len[3]
+    facts = [(s, e, v, _days(s, e)) for (s, e), v in periods.items()]
+    quarters = {e: (s, v) for s, e, v, d in facts if _is_quarter(d)}
 
     tol = dt.timedelta(days=7)
-    for longer in (6, 9, 12):
-        shorter = longer - 3
-        for s_long, e_long, v_long in ytd[longer]:
-            if e_long in quarters:
-                continue
-            for s_short, e_short, v_short in ytd[shorter]:
-                if abs(s_short - s_long) <= tol and e_short < e_long:
-                    quarters[e_long] = (e_short + dt.timedelta(days=1),
-                                        v_long - v_short)
-                    break
+    for s_long, e_long, v_long, d_long in sorted(facts, key=lambda f: f[3]):
+        if e_long in quarters or d_long <= QUARTER_DAYS[1] or \
+                d_long > YEAR_DAYS[1]:
+            continue
+        best = None
+        for s_short, e_short, v_short, d_short in facts:
+            if abs(s_short - s_long) <= tol and e_short < e_long and \
+                    _is_quarter((e_long - e_short).days):
+                if best is None or e_short > best[0]:
+                    best = (e_short, v_short)
+        if best:
+            quarters[e_long] = (best[0] + dt.timedelta(days=1),
+                                v_long - best[1])
 
     # Fallback: full year minus the three quarters inside it
-    for s, e, v in by_len[12]:
-        if e in quarters:
+    for s, e, v, d in facts:
+        if e in quarters or not YEAR_DAYS[0] <= d <= YEAR_DAYS[1]:
             continue
         inner = sorted((qe, qv) for qe, (qs, qv) in quarters.items()
                        if qs >= s - tol and qe < e - dt.timedelta(days=60))
@@ -347,7 +370,7 @@ def quarter_series(periods, count=8):
             gap = (series[-1][0] - end).days
             if gap < 75:
                 continue        # duplicate / overlapping period
-            if gap > 105:
+            if gap > QUARTER_DAYS[1] + 7:
                 break           # hole in the history
         series.append((end, quarters[end][1]))
         if len(series) == count:
@@ -363,6 +386,14 @@ def ttm(periods):
     current = sum(v for _, v in series[:4])
     prior = sum(v for _, v in series[4:8]) if len(series) == 8 else None
     return series[0][0], current, prior
+
+
+def combine(*period_maps, signs=None):
+    """Signed sum of duration maps over the periods present in all of them."""
+    signs = signs or [1] * len(period_maps)
+    keys = set(period_maps[0]).intersection(*period_maps[1:])
+    return {k: sum(sg * m[k] for sg, m in zip(signs, period_maps))
+            for k in keys}
 
 
 def latest_instant(values, near=None, max_gap_days=120):
@@ -388,6 +419,52 @@ def shares_outstanding(companyfacts):
     return total or None
 
 
+# Banks, brokers, insurers and asset managers have no meaningful EBIT; they
+# are ranked only if they report an operating income line themselves.
+NO_EBIT_PROXY_SECTORS = {'Finance'}
+
+
+def _describe(periods):
+    series = quarter_series(periods, 8)
+    if not periods:
+        return 'no recognised revenue tag'
+    if not series:
+        return 'no quarterly data'
+    return '{} consecutive quarters to {}'.format(len(series), series[0][0])
+
+
+def operating_income_proxy(companyfacts, dur):
+    """EBIT for companies that don't tag OperatingIncomeLoss.
+
+    1. pre-tax income + interest expense (classic EBIT)
+    2. revenue - total costs and expenses
+    Returns (ttm, prior_ttm, source) or (None, None, None).
+    """
+    pretax = dur('pretax_income')
+    if pretax:
+        interest = dur('interest_expense')
+        net = duration_periods(companyfacts, ['InterestIncomeExpenseNonoperatingNet'])
+        candidates = list()
+        if interest:
+            candidates.append(combine(pretax, interest))
+        if net:                         # net interest is income-positive
+            candidates.append(combine(pretax, net, signs=[1, -1]))
+        candidates = [(c, 'pre-tax income + interest') for c in candidates]
+        candidates.append((pretax, 'pre-tax income'))   # no interest tagged
+        results = [(ttm(c), label) for c, label in candidates]
+        # prefer a result with a prior year (needed for growth)
+        for (_, cur, prev), label in sorted(
+                results, key=lambda r: r[0][2] is None):
+            if cur is not None:
+                return cur, prev, label
+    revenue, costs = dur('revenue'), dur('costs_and_expenses')
+    if costs:
+        _, cur, prev = ttm(combine(revenue, costs, signs=[1, -1]))
+        if cur is not None:
+            return cur, prev, 'revenue - costs and expenses'
+    return None, None, None
+
+
 def growth(current, prior):
     if current is None or prior is None or prior <= 0:
         return None
@@ -404,16 +481,21 @@ def compute_metrics(company, companyfacts, as_of, max_staleness_days=200):
     def inst(key):
         return instant_values(companyfacts, CONCEPTS[key])
 
-    q_end, sales, sales_prev = ttm(dur('revenue'))
+    revenue = dur('revenue')
+    q_end, sales, sales_prev = ttm(revenue)
     if q_end is None:
-        return None, 'no revenue history'
+        return None, 'no revenue history ({})'.format(_describe(revenue))
     if (as_of - q_end).days > max_staleness_days:
         return None, 'stale financials ({})'.format(q_end)
 
+    op_source = 'OperatingIncomeLoss'
     _, op, op_prev = ttm(dur('operating_income'))
+    if op is None and company.get('sector') not in NO_EBIT_PROXY_SECTORS:
+        op, op_prev, op_source = operating_income_proxy(companyfacts, dur)
     _, ni, ni_prev = ttm(dur('net_income'))
     if op is None or ni is None:
-        return None, 'no operating/net income history'
+        return None, 'no {} history'.format(
+            'operating income' if op is None else 'net income')
 
     _, dep, _ = ttm(dur('depreciation'))
     _, tax, _ = ttm(dur('income_tax'))
@@ -460,6 +542,7 @@ def compute_metrics(company, companyfacts, as_of, max_staleness_days=200):
         sector=company['sector'], industry=company['industry'],
         price=round(company['price'], 2),
         period_end=q_end.isoformat(),
+        op_source=op_source,
 
         mcap=mcap / M, ev=ev / M,
         sales=sales / M, op_profit=op / M, net_profit=ni / M,

@@ -139,6 +139,62 @@ class TestQuarters(unittest.TestCase):
         self.assertEqual(len(us_data.quarter_series(periods)), 8)
 
 
+class TestFiscalCalendars(unittest.TestCase):
+
+    def test_costco_style_12_and_16_week_quarters(self):
+        # 52-week years: Q1-Q3 are 12 weeks, Q4 is 16 weeks; 10-K = 364 days
+        periods = dict()
+        start = D(2024, 9, 2)
+        for year in range(3):
+            fy_start = start + dt.timedelta(weeks=52 * year)
+            ytd_end = fy_start
+            for weeks, val in ((12, 12.0), (12, 12.0), (12, 12.0), (16, 16.0)):
+                q_start = ytd_end
+                ytd_end = ytd_end + dt.timedelta(weeks=weeks)
+                end = ytd_end - dt.timedelta(days=1)
+                if weeks == 12:
+                    periods[(q_start, end)] = val
+                cum = (ytd_end - fy_start).days / 7.0
+                if cum > 12:
+                    periods[(fy_start, end)] = cum
+        end, cur, prev = us_data.ttm(periods)
+        self.assertAlmostEqual(cur, 52.0)
+        self.assertAlmostEqual(prev, 52.0)
+
+
+class TestFallbacks(unittest.TestCase):
+
+    def test_ebit_proxy_from_pretax_plus_interest(self):
+        facts = steady_company(growth=0.0)
+        g = facts['facts']['us-gaap']
+        g.pop('OperatingIncomeLoss')
+        g['InterestExpense'] = {'units': {'USD': [
+            dict(f, val=f['val'] / 10) for f in
+            g['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest']['units']['USD']]}}
+        company = dict(TestMetrics.company)
+        m, reason = us_data.compute_metrics(company, facts, D(2026, 11, 28))
+        self.assertIsNone(reason)
+        self.assertAlmostEqual(m['op_profit'], 880)      # 800 + 80
+        self.assertEqual(m['op_source'], 'pre-tax income + interest')
+
+    def test_no_ebit_proxy_for_financials(self):
+        facts = steady_company(growth=0.0)
+        facts['facts']['us-gaap'].pop('OperatingIncomeLoss')
+        company = dict(TestMetrics.company, sector='Finance')
+        m, reason = us_data.compute_metrics(company, facts, D(2026, 11, 28))
+        self.assertIsNone(m)
+        self.assertIn('operating income', reason)
+
+    def test_partners_capital_as_equity(self):
+        facts = steady_company(growth=0.0)
+        g = facts['facts']['us-gaap']
+        g['PartnersCapital'] = g.pop('StockholdersEquity')
+        m, reason = us_data.compute_metrics(TestMetrics.company, facts,
+                                            D(2026, 11, 28))
+        self.assertIsNone(reason)
+        self.assertAlmostEqual(m['equity'], 5000)
+
+
 class TestMetrics(unittest.TestCase):
     company = dict(ticker='TEST', name='Test Corp', cik=1, sector='Tech',
                    industry='Software', price=50.0, nasdaq_mcap=1.0)
