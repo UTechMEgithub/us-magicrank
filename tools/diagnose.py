@@ -48,11 +48,39 @@ def durations(facts, concept):
     return dict(out.most_common(8))
 
 
+def dump(tickers, universe, source):
+    """Print raw revenue periods and derived quarters for a few tickers."""
+    for t in tickers:
+        u = universe.get(t)
+        facts = source.get(u['cik']) if u else None
+        if not facts:
+            print('== DUMP', t, 'no facts')
+            continue
+        print('== DUMP', t, u['name'])
+        for concept in us_data.CONCEPTS['revenue']:
+            items = [f for f in us_data._facts(facts, concept)
+                     if 'start' in f and f['end'] >= '2024-06']
+            for f in sorted(items, key=lambda f: (f['end'], f['start'])):
+                print('   {:45.45} {} {} {:>4}d {:>16,.0f} {} {}'.format(
+                    concept, f['start'], f['end'],
+                    (us_data._date(f['end']) - us_data._date(f['start'])).days + 1,
+                    f['val'], f.get('form'), f.get('filed')))
+        periods = us_data.duration_periods(facts, us_data.CONCEPTS['revenue'])
+        q = us_data.discrete_quarters(periods)
+        for end in sorted(q):
+            if end.isoformat() >= '2024-06':
+                print('   Q {} -> {} {:>16,.0f}'.format(q[end][0], end, q[end][1]))
+        print('   series:', [(e.isoformat(), round(v)) for e, v in
+                             us_data.quarter_series(periods, 8)])
+
+
 def main():
     skipped = json.load(open(os.path.join(CACHE, 'skipped.json')))
     universe = {u['ticker']: u for u in
                 json.load(open(os.path.join(CACHE, 'universe.json')))}
     source = us_data.BulkFacts(os.path.join(CACHE, 'companyfacts.zip'))
+    if os.environ.get('DUMP'):
+        dump(os.environ['DUMP'].split(','), universe, source)
     since = (dt.date.today() - dt.timedelta(days=400)).isoformat()
 
     printed = collections.Counter()

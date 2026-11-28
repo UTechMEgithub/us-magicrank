@@ -4,6 +4,11 @@ name: Diagnose
 # skipped (see tools/diagnose.py). Nothing is committed.
 on:
   workflow_dispatch:
+    inputs:
+      dump:
+        description: 'Comma-separated tickers to dump raw revenue facts for'
+        required: false
+        default: ''
 
 jobs:
   diagnose:
@@ -20,4 +25,6 @@ jobs:
           SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
         run: python rank.py --output /tmp/magicrank.json --min-count 0
       - name: Diagnose
+        env:
+          DUMP: ${{ inputs.dump }}
         run: python tools/diagnose.py
