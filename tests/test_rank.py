@@ -249,6 +249,14 @@ class TestFallbacks(unittest.TestCase):
         self.assertTrue(m['financial'])
         self.assertAlmostEqual(m['sales'], 4000)
 
+    def test_markers_ignored_for_industrials(self):
+        facts = steady_company(growth=0.0)
+        facts['facts']['us-gaap'].pop('OperatingIncomeLoss')
+        facts['facts']['us-gaap']['PremiumsEarnedNet'] = {'units': {'USD': []}}
+        company = dict(TestMetrics.company, sector='Industrials')
+        m, _ = us_data.compute_metrics(company, facts, D(2026, 11, 28))
+        self.assertFalse(m['financial'])
+
     def test_financial_with_operating_income_is_normal(self):
         # e.g. payment networks report operating income: normal treatment
         company = dict(TestMetrics.company, sector='Finance')

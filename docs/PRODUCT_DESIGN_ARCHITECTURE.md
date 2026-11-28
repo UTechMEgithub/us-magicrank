@@ -138,7 +138,7 @@ Differences from the original, kept deliberately small:
 ### 3.6 Financial companies
 The original ranks banks, NBFCs, insurers and asset managers in the same 500 as everyone else. screener.in supplies bank-specific figures for its columns, and banks typically land between ranks 240 and 400 because of their low returns on capital. The US version does the same with these definitions.
 
-A company is treated as **financial** when it is in Nasdaq's Finance sector, or its filings contain bank or insurer line items (deposits, interest-and-dividend income, premiums earned, policyholder benefits). The financial definitions apply only if it does **not** report an operating-income line. Companies that do, such as payment networks, are treated like any other company.
+A company is treated as **financial** when it is in Nasdaq's Finance sector. It is also treated as financial when Nasdaq lists it under Real Estate, Miscellaneous or no sector, and its filings contain bank or insurer line items (deposits, interest-and-dividend income, premiums earned, policyholder benefits); this catches mortgage REITs. The line items alone aren't trusted for other sectors, because industrials such as GE (run-off insurance) report some of them too. The financial definitions apply only if it does **not** report an operating-income line. Companies that do, such as payment networks, are treated like any other company.
 
 | Field | Financial definition |
 |---|---|

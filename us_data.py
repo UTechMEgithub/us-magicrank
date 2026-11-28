@@ -506,11 +506,20 @@ FINANCIAL_MARKERS = ['InterestAndDividendIncomeOperating',
                      'PolicyholderBenefitsAndClaimsIncurredNet']
 
 
+MARKER_SECTORS = {'Real Estate', 'Miscellaneous', ''}
+
+
 def looks_financial(company, companyfacts):
     """Nasdaq 'Finance' sector, or bank/insurer line items in the filings
     (catches e.g. mortgage REITs classified as Real Estate)."""
-    if company.get('sector') in NO_EBIT_PROXY_SECTORS:
+    sector = company.get('sector') or ''
+    if sector in NO_EBIT_PROXY_SECTORS:
         return True
+    # Line items alone are not enough: industrials such as GE (run-off
+    # insurance) or Nucor also report a few of them. Only trust them where
+    # Nasdaq's sector is ambiguous (mortgage REITs sit under Real Estate).
+    if sector not in MARKER_SECTORS:
+        return False
     gaap = (companyfacts or {}).get('facts', {}).get('us-gaap', {})
     return any(c in gaap for c in FINANCIAL_MARKERS)
 
