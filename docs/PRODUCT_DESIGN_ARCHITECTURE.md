@@ -224,13 +224,18 @@ ranking changes.
 | Nasdaq or SEC unreachable or changed | The job fails before writing. The site keeps yesterday's file. |
 | Too few qualifying stocks | Aborts without writing (`--min-count`). |
 | One malformed filing | That company is skipped. The reason is written to `.cache/skipped.json`, which is uploaded as the run's **diagnostics** file. Run the **Diagnose** workflow for a full explanation. |
-| No change in the ranking | Nothing is committed and the Pages deploy is skipped. |
+| No change in the ranking on a scheduled run | The run **fails** after committing nothing. Prices move every trading day, so an unchanged ranking means stale source data. Expect a false alarm on US market holidays. |
+| SEC bulk file stops updating | Aborts without writing when the median latest filing period is more than 180 days old (`--max-median-age`). Normally it is 60–150 days. |
+| Workflow stops running entirely (disabled, scheduler outage) | No failure email is possible. The site shows a warning banner once the data is more than 100 hours old (the normal gap is up to about 80 hours, Saturday to Tuesday). |
 
-### 4.6 Security
+### 4.6 Alerts
+GitHub emails the user GitHub records as triggering the scheduled runs (the repository owner here) when a run fails. Every guard above ends in a failed run, so that email is the main alert. It requires email to be on for Actions in GitHub's notification settings. GitHub can also disable scheduled workflows in repositories without recent activity; re-enable it from the Actions tab if that happens.
+
+### 4.7 Security
 * No credentials are needed. The original committed screener.in session cookies in plain text. **Do not copy them into the new repo.**
 * The workflow token has `contents: write` only, to push `magicrank.json`.
 
-### 4.7 Known limitations and ideas
+### 4.8 Known limitations and ideas
 * XBRL tagging varies between companies. A derived EBIT (section 3.2) is close to, but not identical with, a reported operating income.
 * The SEC bulk data set occasionally lacks individual 10-Qs, so some companies' figures lag by a quarter or two. They are flagged on the site.
 * The Nasdaq endpoint is public but undocumented. If it starts blocking runners, alternatives are a paid API (Financial Modeling Prep, Polygon, Tiingo) or SEC shares × end-of-day prices from another feed. Only `download_nasdaq_universe()` would change.

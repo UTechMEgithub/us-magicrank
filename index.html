@@ -109,7 +109,10 @@ fetch('magicrank.json', {cache: 'no-cache'})
     const age = Math.floor((Date.now() / 1000 - data.date) / 3600)
     $('#timestamp').html(
       '<a href="' + docUrl(data.url) + '">Profitable and Growing US stocks</a> - ' +
-      'refreshed ' + age + ' hours ago - <a href="#sold">Recently sold</a>')
+      'refreshed ' + age + ' hours ago - <a href="#sold">Recently sold</a>' +
+      // Normal gap is <= ~80 hours (Saturday run -> Tuesday run)
+      (age > 100 ? '<div class="alert alert-warning mt-1 mb-0 py-1">Data is ' +
+        Math.floor(age / 24) + ' days old: the nightly update may be failing.</div>' : ''))
     renderSold()
     hashchange()
   })

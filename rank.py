@@ -115,6 +115,22 @@ def update_sold(prev, stock_list, now, buy_fraction):
     return sold
 
 
+def check_freshness(stock_list, today, max_median_age):
+    """Abort if the median latest-filing date is too old: a sign that the
+    SEC bulk file stopped updating. US companies file 10-Qs within ~45 days
+    of quarter end (60 for large companies' 10-Ks), so the median is
+    normally 60-150 days old."""
+    if not stock_list or not max_median_age:
+        return
+    ages = sorted((today - dt.date.fromisoformat(r['period_end'])).days
+                  for r in stock_list)
+    median = ages[len(ages) // 2]
+    log.info('median filing age %d days', median)
+    if median > max_median_age:
+        sys.exit('median filing age {} days > {}: SEC data looks stale; '
+                 'not publishing'.format(median, max_median_age))
+
+
 def collect_metrics(args):
     ua = args.user_agent
     rows = us_data.download_nasdaq_universe()
@@ -170,6 +186,9 @@ def main(argv=None):
     p.add_argument('--universe-min-mcap', type=float, default=500,
                    help='skip companies smaller than this ($M) before '
                         'reading their filings')
+    p.add_argument('--max-median-age', type=int, default=180,
+                   help='abort if the median filing period is older (days); '
+                        '0 disables')
     p.add_argument('--buy-fraction', type=float, default=0.25,
                    help='top fraction shown as "buy" and tracked for sells')
     p.add_argument('--facts', choices=['bulk', 'api'], default='bulk',
@@ -203,6 +222,7 @@ def main(argv=None):
     if len(stock_list) < args.min_count:
         sys.exit('only {} stocks qualified (< {}); not publishing'.format(
             len(stock_list), args.min_count))
+    check_freshness(stock_list, dt.date.today(), args.max_median_age)
 
     try:
         with open(args.output) as fd:

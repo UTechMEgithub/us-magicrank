@@ -407,12 +407,18 @@ class TestRanking(unittest.TestCase):
             with open(mfile, 'w') as fd:
                 json.dump(metrics, fd)
             rank.main(['--metrics-file', mfile, '--output', out,
-                       '--min-count', '10'])
+                       '--min-count', '10', '--max-median-age', '0'])
             with open(out) as fd:
                 result = json.load(fd)
         self.assertEqual(result['currency'], 'USD')
         self.assertTrue(10 <= len(result['data']) <= 500)
         self.assertEqual(result['data'][0]['rank'], 1)
+
+    def test_freshness_guard(self):
+        rows = [dict(period_end='2026-09-30')] * 3
+        rank.check_freshness(rows, D(2026, 11, 30), 150)          # 61 days: ok
+        with self.assertRaises(SystemExit):
+            rank.check_freshness(rows, D(2027, 6, 1), 150)        # 244 days
 
     def test_min_count_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
