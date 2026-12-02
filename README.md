@@ -40,6 +40,9 @@ Rebalancing plan from a broker holdings CSV (it prints a plan and never trades):
 python rebalance.py holdings.csv 100000 --symbol-col Symbol --value-col "Market Value"
 ```
 
+## Daily trade plan (optional)
+`planner.py` turns the ranking into a daily plan for a "buy the top 100, hold while in the top 125" strategy: up to 5 trades a day, sells first, equal-dollar positions. It runs in a separate **private** repository that holds your positions; see the `us-magicrank-portfolio` template described in `planner.py`. Each weekday it posts the plan as a GitHub issue, which GitHub emails to you. Ticking a trade after you place it at your broker records it. It never contacts a broker.
+
 ## Files
 | File | Purpose |
 |---|---|
@@ -47,5 +50,6 @@ python rebalance.py holdings.csv 100000 --symbol-col Symbol --value-col "Market 
 | `us_data.py` | Nasdaq and SEC downloads, XBRL → TTM metrics |
 | `index.html` | The website |
 | `rebalance.py` | Local rebalancing calculator |
+| `planner.py` | Daily trade plan (max N trades/day) and trade recording for the private portfolio repo |
 | `tests/` | Offline unit tests |
 | `.github/workflows/` | Nightly ranking and CI tests |
