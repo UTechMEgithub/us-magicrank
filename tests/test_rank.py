@@ -383,6 +383,19 @@ class TestRanking(unittest.TestCase):
         self.assertEqual({r['ticker'] for r in ranked},
                          {m['ticker'] for m in top10})
 
+    def test_size_buffer_keeps_previous_near_cutoff(self):
+        rnd = random.Random(5)
+        metrics = [synthetic_metric(i, rnd) for i in range(60)]
+        for i, m in enumerate(metrics):
+            m.update(roe=10, sales_growth=10, mcap=10000 - i)   # T000 largest
+        # T052 is the 53rd largest: outside a top 50, inside 50 + 5
+        ranked = rank.build_ranking(metrics, 50, 0, {'T052', 'T058'}, 5)
+        tickers = {r['ticker'] for r in ranked}
+        self.assertIn('T052', tickers)          # previous, within buffer
+        self.assertNotIn('T058', tickers)       # previous, beyond buffer
+        self.assertNotIn('T051', tickers)       # new, outside top 50
+        self.assertEqual(len(ranked), 51)
+
     def test_sold_tracking(self):
         def rows(order):
             return [dict(ticker=t, rank=i + 1) for i, t in enumerate(order)]

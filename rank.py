@@ -6,7 +6,9 @@ US market. Same method:
 
 1. Universe  : US-listed companies whose filings pass basic sanity filters
                (profitable, growing, positive returns and valuations).
-2. Size      : keep the N (default 500) largest by market cap.
+2. Size      : keep the N (default 500) largest by market cap. A stock
+               already in the previous ranking stays while it is within the
+               largest N + 50 (size buffer, avoids churn at the cutoff).
 3. Score     : rank every stock on 11 metrics in three equal-weight buckets
                Quality (ROE, ROCE, ROIC, ROA)
                Growth  (sales, net profit, operating profit growth)
@@ -76,15 +78,27 @@ def score(data):
     return sorted((q[k] + g[k] + v[k], k) for k in data)
 
 
-def select_largest(data, count):
+def select_largest(data, count, previous=(), size_buffer=0):
+    """The `count` largest by market cap, plus any stock from the previous
+    ranking that is still within the largest `count + size_buffer`.
+
+    The buffer stops stocks near the size cutoff (e.g. White Mountains at
+    ~$5B) from dropping out and back in on small price moves.
+    """
     largest = sorted(data, key=lambda k: data[k]['mcap'], reverse=True)
-    return {k: data[k] for k in largest[:count]}
+    keep = set(largest[:count])
+    kept = [k for k in largest[count:count + size_buffer] if k in previous]
+    if kept:
+        log.info('size buffer keeps %d previous stock(s): %s', len(kept),
+                 ', '.join(kept))
+    keep.update(kept)
+    return {k: data[k] for k in keep}
 
 
-def build_ranking(metrics, count, min_mcap):
+def build_ranking(metrics, count, min_mcap, previous=(), size_buffer=0):
     screened = {m['ticker']: m for m in metrics if passes_screen(m, min_mcap)}
     log.info('%d of %d companies pass the screen', len(screened), len(metrics))
-    data = select_largest(screened, count)
+    data = select_largest(screened, count, set(previous), size_buffer)
 
     stock_list = list()
     for position, (total, key) in enumerate(score(data), start=1):
@@ -178,6 +192,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('--count', type=int, default=500,
                    help='number of largest qualifying stocks to rank')
+    p.add_argument('--size-buffer', type=int, default=50,
+                   help='keep a stock from the previous ranking while it is '
+                        'within the largest count + this many')
     p.add_argument('--min-count', type=int, default=300,
                    help='abort without writing if fewer stocks qualify '
                         '(protects the site from a broken data source)')
@@ -218,17 +235,19 @@ def main(argv=None):
         with open(os.path.join(args.cache, 'skipped.json'), 'w') as fd:
             json.dump(skipped, fd, indent=1, sort_keys=True)
 
-    stock_list = build_ranking(metrics, args.count, args.min_mcap)
-    if len(stock_list) < args.min_count:
-        sys.exit('only {} stocks qualified (< {}); not publishing'.format(
-            len(stock_list), args.min_count))
-    check_freshness(stock_list, dt.date.today(), args.max_median_age)
-
     try:
         with open(args.output) as fd:
             prev = json.load(fd)
     except (OSError, ValueError):
         prev = dict()
+    previous = {r['ticker'] for r in prev.get('data', []) if 'ticker' in r}
+
+    stock_list = build_ranking(metrics, args.count, args.min_mcap,
+                               previous, args.size_buffer)
+    if len(stock_list) < args.min_count:
+        sys.exit('only {} stocks qualified (< {}); not publishing'.format(
+            len(stock_list), args.min_count))
+    check_freshness(stock_list, dt.date.today(), args.max_median_age)
 
     now = int(time.time())
     result = dict(

@@ -124,7 +124,7 @@ largest 500 anyway, so the floor rarely matters.
 
 ### 3.5 Ranking method
 Same as the original `rank.py`:
-1. Keep the 500 largest qualifying companies by market cap (`--count`).
+1. Keep the 500 largest qualifying companies by market cap (`--count`). A company that was in the previous ranking stays as long as it is still among the 550 largest that qualify (`--size-buffer 50`). Without this, a highly ranked company near the cutoff (White Mountains, about $5B, ranked #7) dropped out and came back on small price moves, and the trade plan sold and re-bought it. So the list can hold a few more than 500 stocks.
 2. For each of the 11 metrics, rank all 500 (0 = best). Higher is better, except P/E, P/B and EV/EBITDA, where lower is better.
 3. Score = mean(quality ranks) + mean(growth ranks) + mean(value ranks). Each bucket carries one-third of the weight.
 4. Sort ascending: lowest score = rank #1.
