@@ -576,18 +576,12 @@ def operating_income_proxy(companyfacts, dur, end):
     return None, None, None
 
 
-# Publicly traded partnerships (MLPs and other LPs/LLCs taxed as
-# partnerships) send investors a Schedule K-1 instead of a Form 1099.
-PARTNERSHIP_CONCEPTS = [
-    'PartnersCapital',
-    'PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest',
-    'LimitedPartnersCapitalAccount',
-    'LimitedPartnersCapitalAccountUnitsOutstanding',
-    'PartnersCapitalAccountUnits',
-    'MembersEquity',
-]
-# 'L.P.' / 'LP' or 'Units' in the name; 'Partners' alone is not enough
-# (PJT Partners Inc. is a corporation).
+# Publicly traded partnerships (MLPs and other LPs taxed as partnerships)
+# send investors a Schedule K-1 instead of a Form 1099. Detected by name:
+# 'L.P.' / 'LP' or 'Units'. ('Partners' alone is not enough: PJT Partners
+# Inc. is a corporation. Partners' capital in the XBRL facts is not used
+# either: corporations and REITs with partnership subsidiaries, such as
+# Blackstone or UDR, report it too.)
 PARTNERSHIP_NAME = re.compile(r'\bL\.?\s?P\.?(\s|,|$)|\bUnits\b')
 # Legally partnerships but taxed as corporations: investors get a 1099.
 # Source: Plains All American investor relations ("Investors in PAGP
@@ -595,20 +589,11 @@ PARTNERSHIP_NAME = re.compile(r'\bL\.?\s?P\.?(\s|,|$)|\bUnits\b')
 TAXED_AS_CORPORATION = {'PAGP'}
 
 
-def is_partnership(company, companyfacts, as_of):
-    """Best-effort flag for K-1 issuers: partnership-style name, or
-    partners'/members' capital reported in the last two years."""
+def is_partnership(company, companyfacts=None, as_of=None):
+    """Best-effort flag for Schedule K-1 issuers, from the listing name."""
     if company['ticker'] in TAXED_AS_CORPORATION:
         return False
-    if PARTNERSHIP_NAME.search(company.get('name', '')):
-        return True
-    since = (as_of - dt.timedelta(days=730)).isoformat()
-    gaap = (companyfacts or {}).get('facts', {}).get('us-gaap', {})
-    for concept in PARTNERSHIP_CONCEPTS:
-        for items in gaap.get(concept, {}).get('units', {}).values():
-            if any(f['end'] >= since for f in items):
-                return True
-    return False
+    return bool(PARTNERSHIP_NAME.search(company.get('name', '')))
 
 
 def growth(current, prior):

@@ -307,14 +307,14 @@ class TestMetrics(unittest.TestCase):
             self.assertTrue(us_data.is_partnership(
                 dict(corp, name=name), facts, as_of), name)
         g = facts['facts']['us-gaap']
-        g['PartnersCapital'] = g['StockholdersEquity']
-        self.assertTrue(us_data.is_partnership(corp, facts, as_of))
+        g['PartnersCapital'] = g['StockholdersEquity']    # REIT-style OP
+        self.assertFalse(us_data.is_partnership(corp, facts, as_of))
         self.assertFalse(us_data.is_partnership(
             dict(corp, name='PJT Partners Inc. Class A Common Stock'),
             steady_company(growth=0.0), as_of))
         pagp = dict(corp, ticker='PAGP', name='Plains GP Holdings L.P.')
         self.assertFalse(us_data.is_partnership(pagp, facts, as_of))
-        m, _ = us_data.compute_metrics(corp, facts, as_of)
+        m, _ = us_data.compute_metrics(dict(corp, name='MPLX LP'), facts, as_of)
         self.assertTrue(m['partnership'])
 
     def test_mcap_falls_back_to_sec_shares(self):
