@@ -151,6 +151,11 @@ A company is treated as **financial** when it is in Nasdaq's Finance sector. It 
 
 Financial companies go through the same screen and scoring. They are marked **FIN** on the site, and `financial: true` in `magicrank.json`.
 
+### 3.7 Partnerships (Schedule K-1)
+Publicly traded partnerships, mostly energy MLPs such as Cheniere Energy Partners and Enterprise Products Partners, send investors a Schedule K-1 instead of a Form 1099. That can mean late tax forms, state returns and, in retirement accounts, unrelated business taxable income. They stay in the ranking, marked **K-1** on the site and `partnership: true` in `magicrank.json`. The trade planner can skip them (`exclude_partnerships`).
+
+The flag is best effort: a name containing "L.P."/"LP" or "Units", or partners' or members' capital reported in the last two years. A few companies are legally partnerships but taxed as corporations and send a 1099; known ones are listed in `TAXED_AS_CORPORATION` (Plains GP Holdings). The broker's order screen has the final word: Fidelity, for example, shows an MLP warning before you place the order. Add anything the flag misses to the planner's `exclude_tickers`.
+
 ## 4. Architecture
 
 ```mermaid

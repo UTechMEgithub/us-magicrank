@@ -11,6 +11,9 @@ Rules (all configurable in config.json):
           plans. A single missing day is tolerated so that one bad data
           run can't trigger a sell-off.
   * At most `max_trades_per_day` (5) trades per plan; sells come first.
+  * Optional: `exclude_partnerships` skips buying stocks the ranking flags as
+    partnerships (they send a Schedule K-1 instead of a 1099);
+    `exclude_tickers` / `allow_tickers` override individual stocks.
 
 This script only prepares a plan for a person to review and place at their
 broker. It never contacts a broker or places an order.
@@ -29,7 +32,8 @@ import sys
 DEFAULT_CONFIG = dict(budget=100000.0, positions=100, buy_rank=100,
                       hold_rank=125, max_trades_per_day=5, missing_days=2,
                       max_ranking_age_hours=100, broker='your broker',
-                      github_user='')
+                      github_user='', exclude_partnerships=False,
+                      exclude_tickers=[], allow_tickers=[])
 
 TRADE_RE = re.compile(
     r'^\s*[-*] \[(?P<done>[ xX])\].*<!-- trade:(?P<action>BUY|SELL):'
@@ -111,8 +115,20 @@ def plan_trades(ranking, state, config, today):
     target = cfg['budget'] / cfg['positions']
     held = set(state['holdings'])
     slots = cfg['positions'] - (len(held) - len(trades))
-    candidates = [r for r in sorted(ranking['data'], key=lambda r: r['rank'])
-                  if r['rank'] <= cfg['buy_rank'] and r['ticker'] not in held]
+    def excluded(r):
+        if r['ticker'] in cfg['allow_tickers']:
+            return False
+        return r['ticker'] in cfg['exclude_tickers'] or \
+            (cfg['exclude_partnerships'] and r.get('partnership'))
+
+    in_range = [r for r in sorted(ranking['data'], key=lambda r: r['rank'])
+                if r['rank'] <= cfg['buy_rank'] and r['ticker'] not in held]
+    skipped = [r['ticker'] for r in in_range if excluded(r)]
+    candidates = [r for r in in_range if not excluded(r)]
+    if skipped:
+        notes.append('Not buying (excluded: partnerships issue a Schedule '
+                     'K-1, or on your exclude list): {}.'.format(
+                         ', '.join(skipped)))
     for r in candidates:
         if len(trades) >= cfg['max_trades_per_day'] or slots <= 0:
             break

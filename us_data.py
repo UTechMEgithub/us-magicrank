@@ -576,6 +576,41 @@ def operating_income_proxy(companyfacts, dur, end):
     return None, None, None
 
 
+# Publicly traded partnerships (MLPs and other LPs/LLCs taxed as
+# partnerships) send investors a Schedule K-1 instead of a Form 1099.
+PARTNERSHIP_CONCEPTS = [
+    'PartnersCapital',
+    'PartnersCapitalIncludingPortionAttributableToNoncontrollingInterest',
+    'LimitedPartnersCapitalAccount',
+    'LimitedPartnersCapitalAccountUnitsOutstanding',
+    'PartnersCapitalAccountUnits',
+    'MembersEquity',
+]
+# 'L.P.' / 'LP' or 'Units' in the name; 'Partners' alone is not enough
+# (PJT Partners Inc. is a corporation).
+PARTNERSHIP_NAME = re.compile(r'\bL\.?\s?P\.?(\s|,|$)|\bUnits\b')
+# Legally partnerships but taxed as corporations: investors get a 1099.
+# Source: Plains All American investor relations ("Investors in PAGP
+# receive a 1099, versus a K-1").
+TAXED_AS_CORPORATION = {'PAGP'}
+
+
+def is_partnership(company, companyfacts, as_of):
+    """Best-effort flag for K-1 issuers: partnership-style name, or
+    partners'/members' capital reported in the last two years."""
+    if company['ticker'] in TAXED_AS_CORPORATION:
+        return False
+    if PARTNERSHIP_NAME.search(company.get('name', '')):
+        return True
+    since = (as_of - dt.timedelta(days=730)).isoformat()
+    gaap = (companyfacts or {}).get('facts', {}).get('us-gaap', {})
+    for concept in PARTNERSHIP_CONCEPTS:
+        for items in gaap.get(concept, {}).get('units', {}).values():
+            if any(f['end'] >= since for f in items):
+                return True
+    return False
+
+
 def growth(current, prior):
     if current is None or prior is None or prior <= 0:
         return None
@@ -690,6 +725,7 @@ def compute_metrics(company, companyfacts, as_of,
         period_end=q_end.isoformat(),
         op_source=op_source,
         financial=bank_mode,
+        partnership=is_partnership(company, companyfacts, as_of),
 
         mcap=mcap / M, ev=ev / M,
         sales=sales / M, op_profit=op / M, net_profit=ni / M,

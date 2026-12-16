@@ -297,6 +297,26 @@ class TestMetrics(unittest.TestCase):
         self.assertAlmostEqual(m['ev_ebitda'], 50500 / 1000)
         self.assertAlmostEqual(m['earnings_yield'], 800 / 50500 * 100)
 
+    def test_partnership_flag(self):
+        as_of = D(2026, 11, 28)
+        facts = steady_company(growth=0.0)
+        corp = dict(self.company, name='Chevron Corporation')
+        self.assertFalse(us_data.is_partnership(corp, facts, as_of))
+        for name in ('Cheniere Energy Partners LP Common Units',
+                     'Enterprise Products Partners L.P.', 'MPLX LP'):
+            self.assertTrue(us_data.is_partnership(
+                dict(corp, name=name), facts, as_of), name)
+        g = facts['facts']['us-gaap']
+        g['PartnersCapital'] = g['StockholdersEquity']
+        self.assertTrue(us_data.is_partnership(corp, facts, as_of))
+        self.assertFalse(us_data.is_partnership(
+            dict(corp, name='PJT Partners Inc. Class A Common Stock'),
+            steady_company(growth=0.0), as_of))
+        pagp = dict(corp, ticker='PAGP', name='Plains GP Holdings L.P.')
+        self.assertFalse(us_data.is_partnership(pagp, facts, as_of))
+        m, _ = us_data.compute_metrics(corp, facts, as_of)
+        self.assertTrue(m['partnership'])
+
     def test_mcap_falls_back_to_sec_shares(self):
         company = dict(self.company, nasdaq_mcap=0.0, price=10.0)
         m, _ = us_data.compute_metrics(

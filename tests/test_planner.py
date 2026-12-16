@@ -124,6 +124,19 @@ class TestPlan(unittest.TestCase):
         self.assertEqual([t['amount'] for t in trades], [25.0] * 5)  # 2500/100
 
 
+    def test_exclude_partnerships(self):
+        cfg = dict(CONFIG, exclude_partnerships=True, allow_tickers=['T002'],
+                   exclude_tickers=['T004'])
+        rk = ranking(tickers(500))
+        for r in rk['data'][:3]:
+            r['partnership'] = True              # T000, T001, T002
+        state = planner.new_state(cfg)
+        trades, notes = planner.plan_trades(rk, state, cfg, TODAY)
+        self.assertEqual([t['ticker'] for t in trades],
+                         ['T002', 'T003', 'T005', 'T006', 'T007'])
+        self.assertIn('T000, T001, T004', ' '.join(notes))
+
+
 class TestRecord(unittest.TestCase):
 
     def setUp(self):
