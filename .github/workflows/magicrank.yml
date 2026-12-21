@@ -68,7 +68,7 @@ jobs:
             # the run makes GitHub send its failure email. (Expect a false
             # alarm on US market holidays.)
             if [ "${{ github.event_name }}" = "schedule" ]; then
-              echo "::error::Ranking unchanged since the last run: Nasdaq or SEC data may be stale"
+              echo "::error::Ranking unchanged since the last run: Yahoo or SEC data may be stale"
               exit 1
             fi
           else

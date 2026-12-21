@@ -7,7 +7,8 @@ free, keyless public sources:
 * SEC submissions        -> industry (SIC code) -> sector
 * SEC EDGAR XBRL facts   -> reported fundamentals (10-K / 10-Q, US-GAAP)
                             and shares outstanding
-* Yahoo Finance          -> last price, volume, company name
+* Yahoo Finance          -> last price, volume, company name and
+                            company-wide market cap
 
 (The Nasdaq screener was used until Dec 2026, when nasdaq.com started
 refusing connections from GitHub's servers.)
@@ -30,6 +31,8 @@ log = logging.getLogger('magicrank')
 SEC_TICKERS_URL = 'https://www.sec.gov/files/company_tickers_exchange.json'
 SEC_SUBMISSIONS_URL = 'https://data.sec.gov/submissions/CIK{:010d}.json'
 YAHOO_SPARK_URL = 'https://query1.finance.yahoo.com/v7/finance/spark'
+YAHOO_QUOTE_URL = 'https://query1.finance.yahoo.com/v7/finance/quote'
+YAHOO_CRUMB_URL = 'https://query1.finance.yahoo.com/v1/test/getcrumb'
 LISTED_EXCHANGES = {'NYSE', 'Nasdaq', 'CBOE'}
 SEC_BULK_URL = ('https://www.sec.gov/Archives/edgar/daily-index/xbrl/'
                 'companyfacts.zip')
@@ -185,8 +188,61 @@ def download_sec_tickers(user_agent):
     return out
 
 
+def download_quotes(tickers, batch=200, pause=0.3):
+    """{ticker: dict(price, volume, name, mcap)} from Yahoo's quote API.
+
+    Needs a session cookie and "crumb" token. `mcap` is the whole company's
+    market cap in USD, the same on every share class (BRK-A and BRK-B).
+    Returns {} if the endpoint can't be used.
+    """
+    s = _session(BROWSER_UA)
+    try:
+        s.get('https://fc.yahoo.com', timeout=30)        # sets the cookie
+        crumb = s.get(YAHOO_CRUMB_URL, timeout=30).text.strip()
+        if not crumb or '<' in crumb or ' ' in crumb:
+            raise ValueError('no crumb')
+    except Exception as e:
+        log.warning('yahoo quote API unavailable: %s', e)
+        return {}
+    quotes = dict()
+    tickers = sorted(set(tickers))
+    for i in range(0, len(tickers), batch):
+        chunk = tickers[i:i + batch]
+        for attempt in range(3):
+            try:
+                r = s.get(YAHOO_QUOTE_URL, timeout=30, params=dict(
+                    symbols=','.join(chunk), crumb=crumb,
+                    fields='regularMarketPrice,regularMarketVolume,marketCap,'
+                           'longName,shortName,quoteType'))
+                r.raise_for_status()
+                results = r.json()['quoteResponse']['result'] or []
+                break
+            except Exception as e:
+                if attempt == 2:
+                    log.warning('quotes failed for %s: %s', chunk[0], e)
+                    results = []
+                time.sleep(2 * (attempt + 1))
+        for q in results:
+            price = q.get('regularMarketPrice')
+            if price and price > 0 and q.get('quoteType') == 'EQUITY':
+                quotes[q['symbol']] = dict(
+                    price=float(price),
+                    volume=float(q.get('regularMarketVolume') or 0),
+                    name=q.get('longName') or q.get('shortName') or '',
+                    mcap=float(q.get('marketCap') or 0))
+        time.sleep(pause)
+    log.info('quotes : %d of %d tickers (%d with market cap)', len(quotes),
+             len(tickers), sum(1 for q in quotes.values() if q['mcap']))
+    return quotes
+
+
 def download_prices(tickers, batch=20, pause=0.2, retries=3):
-    """{ticker: dict(price, volume, name)} from Yahoo Finance (20 a call)."""
+    """{ticker: dict(price, volume, name, mcap)}: Yahoo's quote API, falling
+    back to its chart ("spark") API, which has prices but no market cap."""
+    quotes = download_quotes(tickers)
+    if len(quotes) >= 0.5 * len(set(tickers)):
+        return quotes
+    log.warning('falling back to spark prices (market cap from SEC shares)')
     s = _session(BROWSER_UA)
     prices = dict()
     tickers = sorted(set(tickers))
@@ -214,7 +270,8 @@ def download_prices(tickers, batch=20, pause=0.2, retries=3):
                 prices[item['symbol']] = dict(
                     price=float(price),
                     volume=float(meta.get('regularMarketVolume') or 0),
-                    name=meta.get('longName') or meta.get('shortName') or '')
+                    name=meta.get('longName') or meta.get('shortName') or '',
+                    mcap=0.0)
         time.sleep(pause)
     log.info('prices : %d of %d tickers', len(prices), len(tickers))
     return prices
@@ -372,6 +429,7 @@ def build_universe(sec_rows, prices):
             continue
         item = dict(ticker=row['ticker'], cik=row['cik'], price=quote['price'],
                     name=clean_name(quote['name'] or row['name']),
+                    quote_mcap=quote.get('mcap', 0.0),
                     dollar_volume=quote['price'] * quote['volume'])
         by_cik.setdefault(row['cik'], []).append(item)
     universe = list()
@@ -386,12 +444,15 @@ def build_universe(sec_rows, prices):
 
 
 def market_cap(company, companyfacts):
-    """Market cap in USD from SEC shares outstanding and listed prices.
+    """Market cap in USD: Yahoo's company-wide figure when available, else
+    from SEC shares outstanding and listed prices.
 
     Share classes trading at similar prices (GOOGL/GOOG) use the main price
     for all shares. Classes at very different prices (BRK-A ~1,500x BRK-B)
     are paired by order: highest price with the smallest share count.
     """
+    if company.get('quote_mcap'):
+        return company['quote_mcap']
     counts = shares_by_class(companyfacts)
     if not counts:
         return 0.0

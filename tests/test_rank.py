@@ -370,6 +370,9 @@ class TestMetrics(unittest.TestCase):
         # three classes (A, B unlisted, C) at about the same price
         mcap = us_data.market_cap(goog, facts([5.8e9, 0.86e9, 5.4e9]))
         self.assertAlmostEqual(mcap, 290.0 * (5.8e9 + 0.86e9 + 5.4e9))
+        quoted = dict(brk, quote_mcap=1.224e12)       # Yahoo's figure wins
+        self.assertAlmostEqual(us_data.market_cap(quoted, facts([1.0])),
+                               1.224e12)
         pref = dict(ticker='BAC', price=50.0, dollar_volume=50.0 * 3e7,
                     classes=[('BAC', 50.0, 50.0 * 3e7),
                              ('BAC-PL', 1200.0, 1200.0 * 10)])  # preferred
