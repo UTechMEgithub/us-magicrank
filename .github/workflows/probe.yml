@@ -7,7 +7,8 @@ jobs:
       - name: Probe
         run: |
           UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
-          p() { echo "== $1"; curl -sS -o /tmp/out -m 90 -w "HTTP %{http_code} %{size_download}B %{time_total}s\n" "${@:2}" "$1" 2>&1 | tail -1; head -c 200 /tmp/out 2>/dev/null; echo; }
+          set +e
+          p() { echo "== $1"; rm -f /tmp/out; curl -sS -o /tmp/out -m 90 -w "HTTP %{http_code} %{size_download}B %{time_total}s\n" "${@:2}" "$1" 2>&1 | tail -2; head -c 200 /tmp/out 2>/dev/null; echo; }
           p 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=25&offset=0&download=true' -H "User-Agent: $UA" -H 'Accept: application/json, text/plain, */*' -H 'Origin: https://www.nasdaq.com' -H 'Referer: https://www.nasdaq.com/' -H 'Accept-Language: en-US,en;q=0.9' --compressed
           p 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=5&offset=0' -H "User-Agent: $UA" -H 'Accept: application/json, text/plain, */*' --compressed
           p 'https://www.nasdaq.com/' -H "User-Agent: $UA"
