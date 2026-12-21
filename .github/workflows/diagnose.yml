@@ -20,6 +20,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
+      - name: Restore SEC industry-code cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/sic.json
+          key: sic-${{ github.run_id }}
+          restore-keys: sic-
+
       - name: Rank (not published)
         env:
           SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}

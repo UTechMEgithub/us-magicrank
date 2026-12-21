@@ -3,8 +3,14 @@
 Replaces the screener.in scraper of the original (Indian) MagicRank with two
 free, keyless public sources:
 
-* Nasdaq stock screener  -> universe, last price, market cap, sector
+* SEC company tickers    -> universe (NYSE, Nasdaq, Cboe listings)
+* SEC submissions        -> industry (SIC code) -> sector
 * SEC EDGAR XBRL facts   -> reported fundamentals (10-K / 10-Q, US-GAAP)
+                            and shares outstanding
+* Yahoo Finance          -> last price, volume, company name
+
+(The Nasdaq screener was used until Dec 2026, when nasdaq.com started
+refusing connections from GitHub's servers.)
 
 All monetary values produced here are in **USD millions**; ratios and growth
 rates are in **percent** (except P/E, P/B, EV/EBITDA which are multiples).
@@ -21,9 +27,10 @@ import zipfile
 
 log = logging.getLogger('magicrank')
 
-NASDAQ_URL = ('https://api.nasdaq.com/api/screener/stocks'
-              '?tableonly=true&limit=25&offset=0&download=true')
-SEC_TICKERS_URL = 'https://www.sec.gov/files/company_tickers.json'
+SEC_TICKERS_URL = 'https://www.sec.gov/files/company_tickers_exchange.json'
+SEC_SUBMISSIONS_URL = 'https://data.sec.gov/submissions/CIK{:010d}.json'
+YAHOO_SPARK_URL = 'https://query1.finance.yahoo.com/v7/finance/spark'
+LISTED_EXCHANGES = {'NYSE', 'Nasdaq', 'CBOE'}
 SEC_BULK_URL = ('https://www.sec.gov/Archives/edgar/daily-index/xbrl/'
                 'companyfacts.zip')
 SEC_FACTS_URL = 'https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json'
@@ -164,24 +171,129 @@ def _session(user_agent):
     return s
 
 
-def download_nasdaq_universe():
-    """All US-listed stocks from the Nasdaq screener (NYSE, NASDAQ, AMEX)."""
-    s = _session(BROWSER_UA)
-    s.headers.update({'Accept': 'application/json, text/plain, */*',
-                      'Origin': 'https://www.nasdaq.com',
-                      'Referer': 'https://www.nasdaq.com/'})
-    r = s.get(NASDAQ_URL, timeout=60)
-    r.raise_for_status()
-    rows = r.json()['data']['rows']
-    log.info('nasdaq universe : %d rows', len(rows))
-    return rows
-
-
 def download_sec_tickers(user_agent):
-    """{TICKER: cik:int}"""
+    """Exchange-listed tickers: [dict(ticker, cik, name, exchange)]"""
     r = _session(user_agent).get(SEC_TICKERS_URL, timeout=60)
     r.raise_for_status()
-    return {v['ticker'].upper(): int(v['cik_str']) for v in r.json().values()}
+    body = r.json()
+    rows = [dict(zip(body['fields'], row)) for row in body['data']]
+    out = [dict(ticker=normalize_ticker(r['ticker']), cik=int(r['cik']),
+                name=r['name'], exchange=r['exchange'])
+           for r in rows if r.get('exchange') in LISTED_EXCHANGES
+           and r.get('ticker')]
+    log.info('sec tickers : %d exchange-listed', len(out))
+    return out
+
+
+def download_prices(tickers, batch=20, pause=0.2, retries=3):
+    """{ticker: dict(price, volume, name)} from Yahoo Finance (20 a call)."""
+    s = _session(BROWSER_UA)
+    prices = dict()
+    tickers = sorted(set(tickers))
+    for i in range(0, len(tickers), batch):
+        chunk = tickers[i:i + batch]
+        for attempt in range(retries):
+            try:
+                r = s.get(YAHOO_SPARK_URL, timeout=30, params=dict(
+                    symbols=','.join(chunk), range='1d', interval='1d'))
+                r.raise_for_status()
+                results = r.json()['spark']['result'] or []
+                break
+            except Exception as e:      # retry transient errors
+                if attempt == retries - 1:
+                    log.warning('prices failed for %s: %s', chunk[0], e)
+                    results = []
+                time.sleep(2 * (attempt + 1))
+        for item in results:
+            try:
+                meta = item['response'][0]['meta']
+            except (KeyError, IndexError, TypeError):
+                continue
+            price = meta.get('regularMarketPrice')
+            if price and price > 0 and meta.get('instrumentType') == 'EQUITY':
+                prices[item['symbol']] = dict(
+                    price=float(price),
+                    volume=float(meta.get('regularMarketVolume') or 0),
+                    name=meta.get('longName') or meta.get('shortName') or '')
+        time.sleep(pause)
+    log.info('prices : %d of %d tickers', len(prices), len(tickers))
+    return prices
+
+
+def download_sic(ciks, user_agent, cache_path, max_age_days=180):
+    """{cik: (sic:int, description)} from SEC submissions, cached on disk."""
+    try:
+        with open(cache_path) as fd:
+            cache = json.load(fd)
+    except (OSError, ValueError):
+        cache = dict()
+    today = dt.date.today()
+    s = _session(user_agent)
+    fetched = 0
+    for cik in ciks:
+        entry = cache.get(str(cik))
+        if entry and (today - dt.date.fromisoformat(entry[2])).days \
+                < max_age_days:
+            continue
+        time.sleep(0.12)   # SEC fair-access policy: <= 10 requests/second
+        try:
+            r = s.get(SEC_SUBMISSIONS_URL.format(cik), timeout=30)
+            r.raise_for_status()
+            body = r.json()
+            sic = int(body.get('sic') or 0)
+            cache[str(cik)] = [sic, body.get('sicDescription') or '',
+                               today.isoformat()]
+            fetched += 1
+        except Exception as e:
+            log.warning('sic for %s: %s', cik, e)
+    os.makedirs(os.path.dirname(cache_path) or '.', exist_ok=True)
+    with open(cache_path, 'w') as fd:
+        json.dump(cache, fd)
+    log.info('sic codes : %d fetched, %d cached', fetched, len(cache) - fetched)
+    return {int(k): (v[0], v[1]) for k, v in cache.items()}
+
+
+def sector_for_sic(sic):
+    """Broad sector, in the style of the Nasdaq screener, from a SIC code."""
+    if not sic:
+        return ''
+    div, grp = sic // 100, sic // 10
+    if sic == 6798:
+        return 'Real Estate'                      # REITs
+    if 6000 <= sic <= 6499 or 6700 <= sic <= 6799:
+        return 'Finance'
+    if 6500 <= sic <= 6599:
+        return 'Real Estate'
+    if div in (12, 13, 29) or sic in (4922, 4923):
+        return 'Energy'           # coal, oil & gas, refining, gas pipelines
+    if div in (1, 2, 7, 8, 9, 10, 14, 24, 26, 32, 33):
+        return 'Basic Materials'
+    if div == 28:
+        return 'Health Care' if grp == 283 else 'Basic Materials'
+    if div in (20, 21):
+        return 'Consumer Staples'
+    if div == 54:
+        return 'Consumer Staples'
+    if div in (22, 23, 25, 27, 31, 39, 52, 53, 55, 56, 57, 58, 59, 70, 72,
+               78, 79):
+        return 'Consumer Discretionary'
+    if div == 37:
+        return 'Consumer Discretionary' if grp in (371, 375) else 'Industrials'
+    if div == 35:
+        return 'Technology' if grp == 357 else 'Industrials'
+    if div in (36,) or grp in (737,):
+        return 'Technology'
+    if div == 38:
+        return 'Health Care' if grp == 384 or sic == 3851 else 'Technology'
+    if div == 80:
+        return 'Health Care'
+    if div == 48:
+        return 'Telecommunications'
+    if div == 49:
+        return 'Utilities'
+    if div == 99:
+        return 'Miscellaneous'
+    return 'Industrials'
 
 
 def download_bulk_facts(user_agent, path, max_age_hours=20):
@@ -247,33 +359,52 @@ class ApiFacts:
 # Universe
 # --------------------------------------------------------------------------
 
-def build_universe(nasdaq_rows, ticker_to_cik, min_mcap_musd):
-    """One listing per company (CIK), with price and market cap.
+def build_universe(sec_rows, prices):
+    """One listing per company (CIK), with its listed share classes.
 
-    When a company has several listed share classes, the one with the
-    highest dollar volume is kept as the representative ticker.
+    The listing with the highest dollar volume represents the company
+    (common stock rather than preferreds, warrants or a thin share class).
     """
-    best = dict()
-    for row in nasdaq_rows:
-        ticker = normalize_ticker(row.get('symbol', ''))
-        cik = ticker_to_cik.get(ticker)
-        price = parse_money(row.get('lastsale'))
-        mcap = parse_money(row.get('marketCap'))
-        volume = parse_money(row.get('volume')) or 0
-        if not cik or not price or price <= 0:
+    by_cik = dict()
+    for row in sec_rows:
+        quote = prices.get(row['ticker'])
+        if not quote:
             continue
-        item = dict(ticker=ticker, cik=cik, price=price,
-                    name=clean_name(row.get('name') or ticker),
-                    sector=(row.get('sector') or '').strip(),
-                    industry=(row.get('industry') or '').strip(),
-                    nasdaq_mcap=(mcap or 0) / 1e6,
-                    dollar_volume=price * volume)
-        if cik not in best or item['dollar_volume'] > best[cik]['dollar_volume']:
-            best[cik] = item
-    universe = [u for u in best.values() if u['nasdaq_mcap'] >= min_mcap_musd]
-    log.info('universe : %d companies with market cap >= $%dM',
-             len(universe), min_mcap_musd)
+        item = dict(ticker=row['ticker'], cik=row['cik'], price=quote['price'],
+                    name=clean_name(quote['name'] or row['name']),
+                    dollar_volume=quote['price'] * quote['volume'])
+        by_cik.setdefault(row['cik'], []).append(item)
+    universe = list()
+    for cik, listings in by_cik.items():
+        listings.sort(key=lambda x: -x['dollar_volume'])
+        rep = dict(listings[0])
+        rep['classes'] = [(x['ticker'], x['price'], x['dollar_volume'])
+                          for x in listings]
+        universe.append(rep)
+    log.info('universe : %d priced companies', len(universe))
     return universe
+
+
+def market_cap(company, companyfacts):
+    """Market cap in USD from SEC shares outstanding and listed prices.
+
+    Share classes trading at similar prices (GOOGL/GOOG) use the main price
+    for all shares. Classes at very different prices (BRK-A ~1,500x BRK-B)
+    are paired by order: highest price with the smallest share count.
+    """
+    counts = shares_by_class(companyfacts)
+    if not counts:
+        return 0.0
+    listed = [c for c in company.get('classes', [])
+              if c[2] >= 0.001 * company.get('dollar_volume', 0)]  # no prefs
+    listed = listed[:len(counts)] or [(company['ticker'], company['price'], 0)]
+    prices = sorted((c[1] for c in listed), reverse=True)
+    if len(counts) == 1 or len(prices) == 1 or prices[0] < 1.5 * prices[-1]:
+        return company['price'] * sum(counts)
+    counts = sorted(counts)
+    total = sum(p * n for p, n in zip(prices, counts))
+    total += prices[-1] * sum(counts[len(prices):])   # unlisted classes
+    return total
 
 
 # --------------------------------------------------------------------------
@@ -482,17 +613,22 @@ def latest_instant(values, near=None, max_gap_days=120):
     return values[end] if abs((end - near).days) <= max_gap_days else None
 
 
-def shares_outstanding(companyfacts):
-    """Total common shares from the latest cover page (sums share classes)."""
+def shares_by_class(companyfacts):
+    """Shares outstanding per class from the latest cover page."""
     facts = _facts(companyfacts, 'EntityCommonStockSharesOutstanding',
                    taxonomy='dei', unit='shares')
     if not facts:
-        return None
+        return []
     last_end = max(f['end'] for f in facts)
     latest = [f for f in facts if f['end'] == last_end]
     accn = max(latest, key=lambda f: f.get('filed', ''))['accn']
-    total = sum(float(f['val']) for f in latest if f['accn'] == accn)
-    return total or None
+    return [float(f['val']) for f in latest
+            if f['accn'] == accn and float(f['val']) > 0]
+
+
+def shares_outstanding(companyfacts):
+    """Total common shares from the latest cover page (sums share classes)."""
+    return sum(shares_by_class(companyfacts)) or None
 
 
 # Banks, brokers, insurers and asset managers: interest is an operating cost
@@ -670,13 +806,7 @@ def compute_metrics(company, companyfacts, as_of,
     cash = (latest_instant(inst('cash')) or 0.0) + \
            (latest_instant(inst('short_term_investments')) or 0.0)
 
-    # Nasdaq reports the whole company's market cap on every share-class
-    # listing (BRK-A and BRK-B both show ~$1.28T), which handles classes with
-    # different prices. SEC shares x price is the fallback.
-    mcap = company['nasdaq_mcap'] * M
-    if not mcap or mcap <= 0:
-        shares = shares_outstanding(companyfacts)
-        mcap = company['price'] * shares if shares else 0
+    mcap = company.get('mcap', 0.0) * M or market_cap(company, companyfacts)
     if not mcap or mcap <= 0:
         return None, 'no market cap'
 

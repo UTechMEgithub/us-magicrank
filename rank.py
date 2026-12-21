@@ -147,17 +147,12 @@ def check_freshness(stock_list, today, max_median_age):
 
 def collect_metrics(args):
     ua = args.user_agent
-    rows = us_data.download_nasdaq_universe()
-    tickers = us_data.download_sec_tickers(ua)
-    os.makedirs(args.cache, exist_ok=True)
-    with open(os.path.join(args.cache, 'nasdaq.json'), 'w') as fd:
-        json.dump(rows, fd)
-    with open(os.path.join(args.cache, 'sec_tickers.json'), 'w') as fd:
-        json.dump(tickers, fd)
-    universe = us_data.build_universe(rows, tickers, args.universe_min_mcap)
-    os.makedirs(args.cache, exist_ok=True)
-    with open(os.path.join(args.cache, 'universe.json'), 'w') as fd:
-        json.dump(universe, fd)
+    sec_rows = us_data.download_sec_tickers(ua)
+    prices = us_data.download_prices([r['ticker'] for r in sec_rows])
+    if len(prices) < 1000:
+        sys.exit('only {} prices downloaded: price source failing; not '
+                 'publishing'.format(len(prices)))
+    universe = us_data.build_universe(sec_rows, prices)
 
     if args.facts == 'bulk':
         path = us_data.download_bulk_facts(
@@ -166,14 +161,33 @@ def collect_metrics(args):
     else:
         source = us_data.ApiFacts(ua, os.path.join(args.cache, 'facts'))
 
+    # Market cap needs SEC shares, so read each company's facts once here
+    sized = list()
+    for company in universe:
+        facts = source.get(company['cik'])
+        if facts is None:
+            continue
+        company['mcap'] = us_data.market_cap(company, facts) / 1e6
+        if company['mcap'] >= args.universe_min_mcap:
+            sized.append(company)
+    log.info('universe : %d companies with market cap >= $%dM',
+             len(sized), args.universe_min_mcap)
+
+    sic = us_data.download_sic([c['cik'] for c in sized], ua,
+                               os.path.join(args.cache, 'sic.json'))
+    for company in sized:
+        code, description = sic.get(company['cik'], (0, ''))
+        company['sector'] = us_data.sector_for_sic(code)
+        company['industry'] = description.title()
+    os.makedirs(args.cache, exist_ok=True)
+    with open(os.path.join(args.cache, 'universe.json'), 'w') as fd:
+        json.dump(sized, fd)
+
     today = dt.date.today()
     metrics, skipped = list(), dict()
-    for i, company in enumerate(universe, start=1):
+    for i, company in enumerate(sized, start=1):
         try:
             facts = source.get(company['cik'])
-            if facts is None:
-                skipped[company['ticker']] = 'no XBRL facts'
-                continue
             m, reason = us_data.compute_metrics(company, facts, today)
         except Exception as e:    # one bad filing must not kill the run
             m, reason = None, 'error: {}'.format(e)
@@ -182,7 +196,7 @@ def collect_metrics(args):
         else:
             skipped[company['ticker']] = reason
         if i % 250 == 0:
-            log.info('processed %d / %d', i, len(universe))
+            log.info('processed %d / %d', i, len(sized))
 
     log.info('metrics for %d companies, %d skipped', len(metrics), len(skipped))
     return metrics, skipped
@@ -258,7 +272,7 @@ def main(argv=None):
         currency='USD',
         units='USD millions; ratios and growth in percent',
         sources=['https://www.sec.gov/edgar (XBRL company facts)',
-                 'https://www.nasdaq.com/market-activity/stocks/screener'],
+                 'https://finance.yahoo.com (prices)'],
         url='docs/PRODUCT_DESIGN_ARCHITECTURE.md#ranking-method')
     with open(args.output, 'w') as fd:
         json.dump(result, fd, sort_keys=True, indent=1)

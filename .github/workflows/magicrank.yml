@@ -33,6 +33,13 @@ jobs:
       - name: Test
         run: python -m unittest discover -s tests
 
+      - name: Restore SEC industry-code cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/sic.json
+          key: sic-${{ github.run_id }}
+          restore-keys: sic-
+
       - name: Rank
         env:
           # Settings > Secrets and variables > Actions > Variables

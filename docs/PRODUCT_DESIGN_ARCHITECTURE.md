@@ -57,13 +57,16 @@ and growing, which offer the best mix of quality, growth and price right now?"*
 
 | Need | Source | Notes |
 |---|---|---|
-| Universe, price, market cap, sector | Nasdaq stock screener JSON (`api.nasdaq.com/api/screener/stocks?download=true`) | One request returns every NYSE, NASDAQ and AMEX listing. Needs browser-like headers. |
-| Ticker → SEC CIK | `sec.gov/files/company_tickers.json` | |
-| Fundamentals | SEC EDGAR XBRL **companyfacts**: the bulk `companyfacts.zip` (rebuilt nightly, about 1 GB+) in CI, or the per-company API `data.sec.gov/api/xbrl/companyfacts/CIK##########.json` locally | Official figures from 10-K and 10-Q filings. SEC fair-access policy: a User-Agent with contact details and at most 10 requests per second. |
-| Market cap | Nasdaq screener | Nasdaq reports the whole company's value on every share-class listing (BRK-A and BRK-B both show about $1.28T), so classes with very different prices are handled. Fallback: price × `dei:EntityCommonStockSharesOutstanding` from the SEC. |
+| Universe (tickers, names, exchange) | `sec.gov/files/company_tickers_exchange.json` | Listings on NYSE, Nasdaq and Cboe; OTC is excluded. Also maps tickers to SEC CIK numbers. |
+| Price, volume, display name | Yahoo Finance quote API (`query1.finance.yahoo.com/v7/finance/spark`, 20 tickers a call) | Unofficial but keyless. About 300 calls a night, with retries. A run aborts if fewer than 1,000 prices arrive. |
+| Fundamentals and shares outstanding | SEC EDGAR XBRL **companyfacts**: the bulk `companyfacts.zip` (rebuilt nightly, about 1 GB+) in CI, or the per-company API `data.sec.gov/api/xbrl/companyfacts/CIK##########.json` locally | Official 10-K/10-Q figures. SEC fair-access policy: a User-Agent with contact details and at most 10 requests per second. |
+| Sector and industry | SEC submissions (`data.sec.gov/submissions/CIK##########.json`): the SIC industry code, mapped to a broad sector (Finance, Real Estate, Energy, …) | Cached between runs (`.cache/sic.json` via `actions/cache`) and refreshed every 180 days, so only new companies are looked up. |
 
-When a company has several listed share classes (GOOG/GOOGL, BRK-A/BRK-B), it appears **once**, under
-the class with the highest dollar volume.
+**Market cap** = price × SEC shares outstanding, from the latest 10-K/10-Q cover page. When a company's share classes trade at very different prices (Berkshire A at about 1,500× B), each class's price is paired with its share count (highest price with the smallest count). Classes at similar prices (GOOGL/GOOG) use the main price for all shares. Preferred shares and warrants are ignored.
+
+When a company has several listed share classes, it appears **once**, under the class with the highest dollar volume.
+
+Until Dec 2026 the universe, prices, market caps and sectors came from the Nasdaq screener API. On Dec 17, 2026 nasdaq.com started refusing all connections from GitHub's servers, so the pipeline moved to the sources above.
 
 ### 3.2 Trailing-twelve-month (TTM) figures from XBRL
 Filers report quarter and year-to-date (YTD) values in 10-Qs. Cash-flow items
@@ -138,7 +141,7 @@ Differences from the original, kept deliberately small:
 ### 3.6 Financial companies
 The original ranks banks, NBFCs, insurers and asset managers in the same 500 as everyone else. screener.in supplies bank-specific figures for its columns, and banks typically land between ranks 240 and 400 because of their low returns on capital. The US version does the same with these definitions.
 
-A company is treated as **financial** when it is in Nasdaq's Finance sector. It is also treated as financial when Nasdaq lists it under Real Estate, Miscellaneous or no sector, and its filings contain bank or insurer line items (deposits, interest-and-dividend income, premiums earned, policyholder benefits); this catches mortgage REITs. The line items alone aren't trusted for other sectors, because industrials such as GE (run-off insurance) report some of them too. The financial definitions apply only if it does **not** report an operating-income line. Companies that do, such as payment networks, are treated like any other company.
+A company is treated as **financial** when its sector is Finance (SIC industry codes for banks, brokers, insurers and asset managers). It is also treated as financial when its sector is Real Estate, Miscellaneous or no sector, and its filings contain bank or insurer line items (deposits, interest-and-dividend income, premiums earned, policyholder benefits); this catches mortgage REITs. The line items alone aren't trusted for other sectors, because industrials such as GE (run-off insurance) report some of them too. The financial definitions apply only if it does **not** report an operating-income line. Companies that do, such as payment networks, are treated like any other company.
 
 | Field | Financial definition |
 |---|---|
@@ -161,8 +164,8 @@ The flag is best effort and based on the listing name: "L.P."/"LP" or "Units". P
 ```mermaid
 flowchart LR
   subgraph GA["GitHub Actions: MagicRank workflow, weekdays 11:17 UTC"]
-    A[rank.py] -->|universe, prices| N[(Nasdaq screener API)]
-    A -->|ticker to CIK| T[(SEC company_tickers.json)]
+    A[rank.py] -->|prices| N[(Yahoo Finance quotes)]
+    A -->|tickers, industries| X[(SEC tickers and submissions)]
     A -->|fundamentals| S[(SEC companyfacts.zip)]
     A --> J[magicrank.json]
     J -->|git commit and push| R[(main branch)]
@@ -177,7 +180,7 @@ flowchart LR
 
 | File | Responsibility |
 |---|---|
-| `us_data.py` | Downloads (Nasdaq, SEC), universe building, XBRL parsing, TTM derivation, metric computation. Pure functions where possible. |
+| `us_data.py` | Downloads (SEC, Yahoo), universe building, market cap, XBRL parsing, TTM derivation, metric computation. Pure functions where possible. |
 | `rank.py` | CLI and orchestration: screen, size filter, scoring, sold tracking, output with a safety guard. `--metrics-file` re-ranks from cached metrics without any network calls. |
 | `index.html` | Static UI with no build step (jQuery 3.7, DataTables 1.13, Bootstrap 4 from CDNs). Loads `magicrank.json` by relative path, so it works as a user site (`<user>.github.io`) or a project site (`<user>.github.io/<repo>`). |
 | `rebalance.py` | Local rebalancing plan from a broker CSV. Standard library only. |
@@ -226,7 +229,7 @@ ranking changes.
 
 | Failure | Behaviour |
 |---|---|
-| Nasdaq or SEC unreachable or changed | The job fails before writing. The site keeps yesterday's file. |
+| Yahoo or SEC unreachable or changed | The job fails before writing (fewer than 1,000 prices also counts as failing). The site keeps yesterday's file. |
 | Too few qualifying stocks | Aborts without writing (`--min-count`). |
 | One malformed filing | That company is skipped. The reason is written to `.cache/skipped.json`, which is uploaded as the run's **diagnostics** file. Run the **Diagnose** workflow for a full explanation. |
 | No change in the ranking on a scheduled run | The run **fails** after committing nothing. Prices move every trading day, so an unchanged ranking means stale source data. Expect a false alarm on US market holidays. |
@@ -243,5 +246,5 @@ GitHub emails the user GitHub records as triggering the scheduled runs (the repo
 ### 4.8 Known limitations and ideas
 * XBRL tagging varies between companies. A derived EBIT (section 3.2) is close to, but not identical with, a reported operating income.
 * The SEC bulk data set occasionally lacks individual 10-Qs, so some companies' figures lag by a quarter or two. They are flagged on the site.
-* The Nasdaq endpoint is public but undocumented. If it starts blocking runners, alternatives are a paid API (Financial Modeling Prep, Polygon, Tiingo) or SEC shares × end-of-day prices from another feed. Only `download_nasdaq_universe()` would change.
+* Yahoo's quote API is public but undocumented, and could block GitHub's servers as Nasdaq did. The fallback would be an official market-data API with a free key, such as Massive (formerly Polygon), whose grouped-daily endpoint returns every US closing price in one call. Only `download_prices()` would change.
 * Ideas: multi-year quality/growth metrics (as `old_rank.py` used), sector-neutral ranking, a back-test of the Buy basket against the S&P 500, a CSV download button.

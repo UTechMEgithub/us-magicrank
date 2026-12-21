@@ -6,8 +6,8 @@ growth) and **value** (P/E, P/B, EV/EBITDA, earnings yield). It is published as 
 static GitHub Pages site.
 
 This is a US-market port of [magicray/magicray.github.io](https://github.com/magicray/magicray.github.io).
-It is an independent repository and uses free, official data: SEC EDGAR XBRL
-filings for fundamentals and the Nasdaq screener for prices.
+It is an independent repository and uses free data: SEC EDGAR for the stock
+list, industries and fundamentals, and Yahoo Finance for prices.
 
 Full write-up: [docs/PRODUCT_DESIGN_ARCHITECTURE.md](docs/PRODUCT_DESIGN_ARCHITECTURE.md)
 
@@ -47,7 +47,7 @@ python rebalance.py holdings.csv 100000 --symbol-col Symbol --value-col "Market 
 | File | Purpose |
 |---|---|
 | `rank.py` | Screen, rank, track sells, write `magicrank.json` |
-| `us_data.py` | Nasdaq and SEC downloads, XBRL → TTM metrics |
+| `us_data.py` | SEC and Yahoo downloads, XBRL → TTM metrics |
 | `index.html` | The website |
 | `rebalance.py` | Local rebalancing calculator |
 | `planner.py` | Daily trade plan (max N trades/day) and trade recording for the private portfolio repo |

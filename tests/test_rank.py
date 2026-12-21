@@ -278,7 +278,7 @@ class TestFallbacks(unittest.TestCase):
 
 class TestMetrics(unittest.TestCase):
     company = dict(ticker='TEST', name='Test Corp', cik=1, sector='Tech',
-                   industry='Software', price=50.0, nasdaq_mcap=50000.0)
+                   industry='Software', price=50.0, mcap=50000.0)
 
     def test_compute_metrics(self):
         m, reason = us_data.compute_metrics(
@@ -318,7 +318,7 @@ class TestMetrics(unittest.TestCase):
         self.assertTrue(m['partnership'])
 
     def test_mcap_falls_back_to_sec_shares(self):
-        company = dict(self.company, nasdaq_mcap=0.0, price=10.0)
+        company = dict(self.company, mcap=0.0, price=10.0)
         m, _ = us_data.compute_metrics(
             company, steady_company(growth=0.0), D(2026, 11, 28))
         self.assertAlmostEqual(m['mcap'], 10000)        # 10 * (6e8 + 4e8)
@@ -339,17 +339,53 @@ class TestMetrics(unittest.TestCase):
                  'Brookfield Asset Management Inc')]:
             self.assertEqual(us_data.clean_name(raw), want)
 
-    def test_universe_dedup_and_parse(self):
-        rows = [dict(symbol='BRK/A', lastsale='$700,000.00', marketCap='1e12',
-                     volume='100', name='Berkshire A'),
-                dict(symbol='BRK/B', lastsale='$470.10',
-                     marketCap='1,000,000,000,000', volume='4,000,000',
-                     name='Berkshire B'),
-                dict(symbol='TINY', lastsale='$1.00', marketCap='1000000',
-                     volume='1', name='Tiny')]
-        u = us_data.build_universe(rows, {'BRK-A': 7, 'BRK-B': 7, 'TINY': 9},
-                                   500)
-        self.assertEqual([x['ticker'] for x in u], ['BRK-B'])
+    def test_universe_one_listing_per_company(self):
+        rows = [dict(ticker='BRK-A', cik=7, name='BERKSHIRE', exchange='NYSE'),
+                dict(ticker='BRK-B', cik=7, name='BERKSHIRE', exchange='NYSE'),
+                dict(ticker='TINY', cik=9, name='TINY CO', exchange='Nasdaq'),
+                dict(ticker='NOPX', cik=11, name='NO PRICE', exchange='NYSE')]
+        prices = {'BRK-A': dict(price=860000.0, volume=60, name=''),
+                  'BRK-B': dict(price=575.0, volume=1.2e6,
+                                name='Berkshire Hathaway Inc.'),
+                  'TINY': dict(price=1.0, volume=1.0, name='Tiny Inc.')}
+        u = {x['ticker']: x for x in us_data.build_universe(rows, prices)}
+        self.assertEqual(set(u), {'BRK-B', 'TINY'})
+        self.assertEqual(u['BRK-B']['name'], 'Berkshire Hathaway Inc.')
+        self.assertEqual([c[0] for c in u['BRK-B']['classes']],
+                         ['BRK-B', 'BRK-A'])
+
+    def test_market_cap_multi_class(self):
+        def facts(counts):
+            return {'facts': {'dei': {'EntityCommonStockSharesOutstanding': {
+                'units': {'shares': [fact(None, D(2026, 10, 20), n, accn='x')
+                                     for n in counts]}}}}}
+        brk = dict(ticker='BRK-B', price=575.0, dollar_volume=575.0 * 1.2e6,
+                   classes=[('BRK-B', 575.0, 575.0 * 1.2e6),
+                            ('BRK-A', 860000.0, 860000.0 * 60)])
+        mcap = us_data.market_cap(brk, facts([1.3e9, 5.4e5]))
+        self.assertAlmostEqual(mcap, 860000.0 * 5.4e5 + 575.0 * 1.3e9)
+        goog = dict(ticker='GOOGL', price=290.0, dollar_volume=290.0 * 2e7,
+                    classes=[('GOOGL', 290.0, 290.0 * 2e7),
+                             ('GOOG', 286.0, 286.0 * 1.2e7)])
+        # three classes (A, B unlisted, C) at about the same price
+        mcap = us_data.market_cap(goog, facts([5.8e9, 0.86e9, 5.4e9]))
+        self.assertAlmostEqual(mcap, 290.0 * (5.8e9 + 0.86e9 + 5.4e9))
+        pref = dict(ticker='BAC', price=50.0, dollar_volume=50.0 * 3e7,
+                    classes=[('BAC', 50.0, 50.0 * 3e7),
+                             ('BAC-PL', 1200.0, 1200.0 * 10)])  # preferred
+        self.assertAlmostEqual(us_data.market_cap(pref, facts([7.6e9])),
+                               50.0 * 7.6e9)
+
+    def test_sector_for_sic(self):
+        for sic, sector in [(6021, 'Finance'), (6331, 'Finance'),
+                            (6798, 'Real Estate'), (1311, 'Energy'),
+                            (2911, 'Energy'), (2834, 'Health Care'),
+                            (3674, 'Technology'), (7372, 'Technology'),
+                            (3711, 'Consumer Discretionary'),
+                            (3721, 'Industrials'), (4911, 'Utilities'),
+                            (5411, 'Consumer Staples'), (3312, 'Basic Materials'),
+                            (0, '')]:
+            self.assertEqual(us_data.sector_for_sic(sic), sector, sic)
 
 
 def synthetic_metric(i, rnd):

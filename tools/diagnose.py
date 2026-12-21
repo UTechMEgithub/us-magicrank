@@ -57,16 +57,10 @@ def dump(tickers, universe, source):
             print('== DUMP', t, 'no facts')
             continue
         print('== DUMP', t, u['name'], '| price', u['price'],
-              '| nasdaq mcap $%.0fM' % u['nasdaq_mcap'])
-        try:
-            rows = json.load(open(os.path.join(CACHE, 'nasdaq.json')))
-            ciks = json.load(open(os.path.join(CACHE, 'sec_tickers.json')))
-            for r in rows:
-                if ciks.get(us_data.normalize_ticker(r['symbol'])) == u['cik']:
-                    print('   listing', r['symbol'], r.get('lastsale'),
-                          r.get('marketCap'), r.get('volume'))
-        except (OSError, ValueError):
-            pass
+              '| mcap $%.0fM' % u['mcap'], '|', u.get('sector'),
+              '|', u.get('industry'))
+        for c in u.get('classes', []):
+            print('   listing', c[0], c[1], '$%.0f traded' % c[2])
         for f in us_data._facts(facts, 'EntityCommonStockSharesOutstanding',
                                 taxonomy='dei', unit='shares')[-6:]:
             print('   shares', f['end'], f['val'], f.get('accn'), f.get('form'))
@@ -154,11 +148,11 @@ def main():
 
     print('== SKIP REASONS')
     for reason, tickers in sorted(by_reason.items(), key=lambda x: -len(x[1])):
-        mcap = sum(universe.get(t, {}).get('nasdaq_mcap', 0) for t in tickers)
+        mcap = sum(universe.get(t, {}).get('mcap', 0) for t in tickers)
         print('{:5d}  ${:>9,.0f}M  {}'.format(len(tickers), mcap, reason))
 
     for reason, tickers in by_reason.items():
-        tickers.sort(key=lambda t: -universe.get(t, {}).get('nasdaq_mcap', 0))
+        tickers.sort(key=lambda t: -universe.get(t, {}).get('mcap', 0))
         concept_freq = collections.defaultdict(collections.Counter)
         details = collections.Counter(
             re.sub(r'\d{4}-\d\d-\d\d|\d+', 'N', skipped[t])
@@ -184,7 +178,7 @@ def main():
                 rev = [c for c in us_data.CONCEPTS['revenue']
                        if us_data._facts(facts or {}, c)]
                 print('{:6} ${:>8,.0f}M {:24.24} | {} | rev:{} dur:{} | {}'.format(
-                    t, u.get('nasdaq_mcap', 0), u.get('name', ''),
+                    t, u.get('mcap', 0), u.get('name', ''),
                     u.get('sector', ''), rev[:1],
                     durations(facts or {}, rev[0]) if rev else {},
                     skipped[t][:80]))
