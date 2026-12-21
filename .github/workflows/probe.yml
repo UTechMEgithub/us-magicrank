@@ -1,0 +1,18 @@
+name: Probe data sources
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe
+        run: |
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+          p() { echo "== $1"; curl -sS -o /tmp/out -m 90 -w "HTTP %{http_code} %{size_download}B %{time_total}s\n" "${@:2}" "$1" 2>&1 | tail -1; head -c 200 /tmp/out 2>/dev/null; echo; }
+          p 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=25&offset=0&download=true' -H "User-Agent: $UA" -H 'Accept: application/json, text/plain, */*' -H 'Origin: https://www.nasdaq.com' -H 'Referer: https://www.nasdaq.com/' -H 'Accept-Language: en-US,en;q=0.9' --compressed
+          p 'https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=5&offset=0' -H "User-Agent: $UA" -H 'Accept: application/json, text/plain, */*' --compressed
+          p 'https://www.nasdaq.com/' -H "User-Agent: $UA"
+          p 'https://query1.finance.yahoo.com/v8/finance/chart/AAPL?range=1d&interval=1d' -H "User-Agent: $UA"
+          p 'https://stooq.com/q/l/?s=aapl.us+msft.us&f=sd2t2c&h&e=csv' -H "User-Agent: $UA"
+          p 'https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/2026-12-18?adjusted=true'
+          p 'https://api.massive.com/v2/aggs/grouped/locale/us/market/stocks/2026-12-18?adjusted=true'
+          p 'https://www.sec.gov/files/company_tickers_exchange.json' -H 'User-Agent: probe probe@example.com'
