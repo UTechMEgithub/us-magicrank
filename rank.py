@@ -145,6 +145,25 @@ def check_freshness(stock_list, today, max_median_age):
                  'not publishing'.format(median, max_median_age))
 
 
+def check_departures(prev_rows, stock_list, max_large):
+    """Abort if many large companies from the previous ranking vanish at
+    once. Large = previous market cap at least twice the previous cutoff.
+    One or two leaving (a profit drop fails the screen) is normal; ten at
+    once points to a data problem, like the Dec 2026 multi-class market-cap
+    bug that dropped Brookfield, Expedia and AppLovin overnight."""
+    if not prev_rows or not max_large:
+        return
+    cutoff = min(r['mcap'] for r in prev_rows)
+    current = {r['ticker'] for r in stock_list}
+    gone = sorted(r['ticker'] for r in prev_rows
+                  if r['mcap'] >= 2 * cutoff and r['ticker'] not in current)
+    log.info('large departures since last run: %d %s', len(gone), gone[:20])
+    if len(gone) > max_large:
+        sys.exit('{} large companies left the ranking at once ({}...): '
+                 'likely a data problem; not publishing'.format(
+                     len(gone), ', '.join(gone[:10])))
+
+
 def collect_metrics(args):
     ua = args.user_agent
     sec_rows = us_data.download_sec_tickers(ua)
@@ -206,6 +225,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     p.add_argument('--count', type=int, default=500,
                    help='number of largest qualifying stocks to rank')
+    p.add_argument('--max-large-departures', type=int, default=10,
+                   help='abort if more large previous stocks vanish at once; '
+                        '0 disables')
     p.add_argument('--size-buffer', type=int, default=50,
                    help='keep a stock from the previous ranking while it is '
                         'within the largest count + this many')
@@ -262,6 +284,8 @@ def main(argv=None):
         sys.exit('only {} stocks qualified (< {}); not publishing'.format(
             len(stock_list), args.min_count))
     check_freshness(stock_list, dt.date.today(), args.max_median_age)
+    check_departures([r for r in prev.get('data', []) if 'ticker' in r],
+                     stock_list, args.max_large_departures)
 
     now = int(time.time())
     result = dict(

@@ -101,6 +101,15 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(trades[0]['action'], 'SELL')
         self.assertEqual(trades[0]['ticker'], 'T010')
 
+    def test_mass_missing_means_no_trades(self):
+        state = self.full_portfolio()
+        order = [t for t in tickers(500) if t not in ('T001', 'T002', 'T003',
+                                                       'T004')]
+        trades, notes = planner.plan_trades(ranking(order), state, CONFIG,
+                                            TODAY + dt.timedelta(days=5))
+        self.assertEqual(trades, [])
+        self.assertIn('data problem', notes[0])
+
     def test_missing_reset_when_back(self):
         state = self.full_portfolio()
         order = [t for t in tickers(500) if t != 'T010']

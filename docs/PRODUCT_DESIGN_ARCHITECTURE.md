@@ -234,6 +234,8 @@ ranking changes.
 | One malformed filing | That company is skipped. The reason is written to `.cache/skipped.json`, which is uploaded as the run's **diagnostics** file. Run the **Diagnose** workflow for a full explanation. |
 | No change in the ranking on a scheduled run | The run **fails** after committing nothing. Prices move every trading day, so an unchanged ranking means stale source data. Expect a false alarm on US market holidays. |
 | SEC bulk file stops updating | Aborts without writing when the median latest filing period is more than 180 days old (`--max-median-age`). Normally it is 60–150 days. |
+| Many large companies vanish at once (more than 10 whose market cap was at least twice the cutoff) | Aborts without writing (`--max-large-departures`): a data problem, not real exits. The faulty Dec 21, 2026 run had 19 such departures; a normal day has 0–2. |
+| Several of your holdings vanish at once (more than 3) | The trade plan has no trades that day (`max_missing` in the planner). |
 | Workflow stops running entirely (disabled, scheduler outage) | No failure email is possible. The site shows a warning banner once the data is more than 100 hours old (the normal gap is up to about 80 hours, Saturday to Tuesday). |
 
 ### 4.6 Alerts

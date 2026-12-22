@@ -11,6 +11,8 @@ Rules (all configurable in config.json):
           plans. A single missing day is tolerated so that one bad data
           run can't trigger a sell-off.
   * At most `max_trades_per_day` (5) trades per plan; sells come first.
+  * If more than `max_missing` (3) holdings vanish from the ranking at once,
+    the plan has no trades: that is a data problem, not real exits.
   * Optional: `exclude_partnerships` skips buying stocks the ranking flags as
     partnerships (they send a Schedule K-1 instead of a 1099);
     `exclude_tickers` / `allow_tickers` override individual stocks.
@@ -33,7 +35,8 @@ DEFAULT_CONFIG = dict(budget=100000.0, positions=100, buy_rank=100,
                       hold_rank=125, max_trades_per_day=5, missing_days=2,
                       max_ranking_age_hours=100, broker='your broker',
                       github_user='', exclude_partnerships=False,
-                      exclude_tickers=[], allow_tickers=[])
+                      exclude_tickers=[], allow_tickers=[],
+                      max_missing=3)
 
 TRADE_RE = re.compile(
     r'^\s*[-*] \[(?P<done>[ xX])\].*<!-- trade:(?P<action>BUY|SELL):'
@@ -78,6 +81,13 @@ def plan_trades(ranking, state, config, today):
     for ticker in state['holdings']:
         if ticker not in rows and ticker not in missing:
             missing[ticker] = today.isoformat()
+
+    gone_today = [t for t in state['holdings'] if t not in rows]
+    if len(gone_today) > cfg['max_missing']:
+        return [], ['{} of your holdings are missing from today\'s ranking '
+                    '({}). That points to a data problem, not real exits, so '
+                    'there are no trades today.'.format(
+                        len(gone_today), ', '.join(sorted(gone_today)))]
 
     sells = list()
     for ticker, h in state['holdings'].items():

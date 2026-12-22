@@ -455,6 +455,15 @@ class TestRanking(unittest.TestCase):
         self.assertNotIn('T051', tickers)       # new, outside top 50
         self.assertEqual(len(ranked), 51)
 
+    def test_departures_guard(self):
+        prev = [dict(ticker='T%03d' % i, mcap=1000.0 * (i + 1)) for i in range(30)]
+        keep = [dict(ticker='T%03d' % i) for i in range(30) if i < 25]
+        rank.check_departures(prev, keep, 10)            # 5 gone: fine
+        with self.assertRaises(SystemExit):
+            rank.check_departures(prev, keep[:5], 10)    # 25 gone
+        small = [dict(ticker='S%03d' % i, mcap=100.0) for i in range(30)]
+        rank.check_departures(prev + small, keep, 10)    # small ones ignored
+
     def test_sold_tracking(self):
         def rows(order):
             return [dict(ticker=t, rank=i + 1) for i, t in enumerate(order)]
