@@ -798,7 +798,7 @@
    "roic": 45.71,
    "sales": 17106.8,
    "sales_growth": 38.69,
-   "score": 362.33,
+   "score": 362.58,
    "sector": "Basic Materials",
    "ticker": "SCCO"
   },
@@ -4670,7 +4670,7 @@
    "roic": 17.77,
    "sales": 4641.8,
    "sales_growth": 6.82,
-   "score": 649.08,
+   "score": 649.33,
    "sector": "Technology",
    "ticker": "AYI"
   },
@@ -6462,7 +6462,7 @@
    "roic": 26.25,
    "sales": 2048.33,
    "sales_growth": 5.13,
-   "score": 723.5,
+   "score": 723.75,
    "sector": "Technology",
    "ticker": "CRUS"
   },
@@ -6564,22 +6564,22 @@
   },
   {
    "cik": 1673358,
-   "earnings_yield": 8.18,
+   "earnings_yield": 8.23,
    "ebitda": 1906.0,
    "equity": 5361.0,
-   "ev": 17510.78,
-   "ev_ebitda": 9.19,
+   "ev": 17414.92,
+   "ev_ebitda": 9.14,
    "financial": false,
    "industry": "Retail-Eating  Places",
-   "mcap": 17628.78,
+   "mcap": 17532.92,
    "name": "Yum China Holdings, Inc.",
    "net_profit": 1004.0,
    "op_profit": 1433.0,
    "op_profit_growth": 14.27,
    "op_source": "OperatingIncomeLoss",
    "partnership": false,
-   "pb": 3.29,
-   "pe": 17.56,
+   "pb": 3.27,
+   "pe": 17.46,
    "period_end": "2026-09-30",
    "price": 52.87,
    "profit_growth": 11.06,
@@ -6590,7 +6590,7 @@
    "roic": 19.9,
    "sales": 12709.0,
    "sales_growth": 9.85,
-   "score": 732.58,
+   "score": 731.33,
    "sector": "Consumer Discretionary",
    "ticker": "YUMC"
   },
@@ -6910,7 +6910,7 @@
    "roic": 17.88,
    "sales": 5344.19,
    "sales_growth": 6.68,
-   "score": 740.58,
+   "score": 740.83,
    "sector": "Industrials",
    "ticker": "G"
   },
@@ -7390,7 +7390,7 @@
    "roic": 24.5,
    "sales": 1953.3,
    "sales_growth": 8.35,
-   "score": 756.58,
+   "score": 756.83,
    "sector": "Finance",
    "ticker": "KNSL"
   },
@@ -16419,7 +16419,7 @@
    "ticker": "RVTY"
   }
  ],
- "date": 1798221185,
+ "date": 1798304161,
  "sold": {
   "AES": 1796304885,
   "AUB": 1796413625,
